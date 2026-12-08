@@ -64,6 +64,3 @@ pnpm tauri icon Design/icon.png    # régénère src-tauri/icons ; garder seulem
 5. Mettre à jour le site https://aervorn.github.io/ (dépôt `aervorn.github.io`).
 
 > Tant que le dépôt est privé, l'adresse de `latest.json` n'est pas accessible : les mises à jour automatiques ne fonctionneront qu'une fois le dépôt public.
-
-## À faire / idées
-- Captures d'écran pour les README (`docs/*_en.png`, `docs/*_fr.png`).

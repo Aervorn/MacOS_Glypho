@@ -32,8 +32,15 @@ Glypho is a [Tauri](https://tauri.app) app (Rust core, React interface), availab
 
 ## 📸 Screenshots
 
-> [!TIP]
-> Screenshots will be added with the first public release.
+<p align="center">
+  <img src="docs/home_grid_en.png" width="800" alt="Glypho main window" />
+</p>
+
+| | |
+|:---:|:---:|
+| <img src="docs/preview_en.png" width="400" alt="Quick Look" /> | <img src="docs/quick_search_en.png" width="400" alt="Quick search panel" /> |
+| <img src="docs/export_en.png" width="400" alt="Export dialog" /> | <img src="docs/online_search_en.png" width="400" alt="Online search" /> |
+| <img src="docs/statistics_en.png" width="400" alt="Collection statistics" /> |  |
 
 ## ✨ Features
 
