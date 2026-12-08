@@ -1,0 +1,106 @@
+.app {
+  display: grid;
+  height: 100%;
+}
+
+.loading {
+  height: 100%;
+}
+
+/* En-tête, puis la grille et le panneau de droite */
+.content {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+/* Fichiers glissés depuis le Finder au-dessus de la fenêtre */
+.drop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+.dropCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border: 3px dashed var(--accent);
+  border-radius: 20px;
+  background: var(--accent-soft);
+}
+
+.dropTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.dropHelp {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+}
+
+/* Étiquette qui suit la souris pendant un glisser d'icônes */
+.ghost {
+  position: fixed;
+  z-index: 90;
+  max-width: 240px;
+  padding: 5px 10px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-panel);
+}
+
+.toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 95;
+  max-width: 70vw;
+  padding: 9px 16px;
+  transform: translateX(-50%);
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-panel);
+  white-space: pre-line;
+}

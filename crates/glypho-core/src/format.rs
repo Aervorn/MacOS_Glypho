@@ -1,0 +1,463 @@
+//! Formats d'images : reconnaissance, informations et rendu en RGBA.
+
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use image::{imageops, DynamicImage, ImageFormat, RgbaImage};
+use resvg::{tiny_skia, usvg};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::{Error, Result};
+use crate::model::{FileInfo, Tone};
+
+/// Formats acceptés à l'import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Svg,
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Bmp,
+    Tiff,
+    Ico,
+    Icns,
+}
+
+/// Extensions acceptées à l'import (pour le filtre de la fenêtre d'ouverture).
+pub const IMPORT_EXTENSIONS: &[&str] =
+    &["svg", "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico", "icns"];
+
+/// Plus grand côté rendu pour un SVG sans taille ou très grand (aperçu, export « taille d'origine »).
+pub const MAX_RENDER: u32 = 2048;
+
+impl Format {
+    /// Extension usuelle, sans point.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Svg => "svg",
+            Format::Png => "png",
+            Format::Jpeg => "jpg",
+            Format::Gif => "gif",
+            Format::Webp => "webp",
+            Format::Bmp => "bmp",
+            Format::Tiff => "tiff",
+            Format::Ico => "ico",
+            Format::Icns => "icns",
+        }
+    }
+
+    /// Type MIME, pour servir le fichier à l'interface.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Format::Svg => "image/svg+xml",
+            Format::Png => "image/png",
+            Format::Jpeg => "image/jpeg",
+            Format::Gif => "image/gif",
+            Format::Webp => "image/webp",
+            Format::Bmp => "image/bmp",
+            Format::Tiff => "image/tiff",
+            Format::Ico => "image/x-icon",
+            Format::Icns => "image/icns",
+        }
+    }
+
+    /// La WebView sait-elle afficher ce format directement ? Sinon l'interface reçoit un PNG.
+    pub fn web_native(self) -> bool {
+        matches!(self, Format::Svg | Format::Png | Format::Jpeg | Format::Gif | Format::Webp)
+    }
+
+    pub fn is_vector(self) -> bool {
+        self == Format::Svg
+    }
+
+    fn from_extension(ext: &str) -> Option<Format> {
+        Some(match ext.to_ascii_lowercase().as_str() {
+            "svg" => Format::Svg,
+            "png" => Format::Png,
+            "jpg" | "jpeg" => Format::Jpeg,
+            "gif" => Format::Gif,
+            "webp" => Format::Webp,
+            "bmp" => Format::Bmp,
+            "tif" | "tiff" => Format::Tiff,
+            "ico" => Format::Ico,
+            "icns" => Format::Icns,
+            _ => return None,
+        })
+    }
+
+    /// Reconnaît le format d'après le contenu, puis d'après l'extension.
+    pub fn detect(bytes: &[u8], path: &Path) -> Option<Format> {
+        let by_magic = if bytes.starts_with(b"icns") {
+            Some(Format::Icns)
+        } else if bytes.starts_with(&[0, 0, 1, 0]) {
+            Some(Format::Ico)
+        } else if looks_like_svg(bytes) {
+            Some(Format::Svg)
+        } else {
+            match image::guess_format(bytes).ok() {
+                Some(ImageFormat::Png) => Some(Format::Png),
+                Some(ImageFormat::Jpeg) => Some(Format::Jpeg),
+                Some(ImageFormat::Gif) => Some(Format::Gif),
+                Some(ImageFormat::WebP) => Some(Format::Webp),
+                Some(ImageFormat::Bmp) => Some(Format::Bmp),
+                Some(ImageFormat::Tiff) => Some(Format::Tiff),
+                Some(ImageFormat::Ico) => Some(Format::Ico),
+                _ => None,
+            }
+        };
+        by_magic.or_else(|| path.extension().and_then(|e| e.to_str()).and_then(Format::from_extension))
+    }
+}
+
+/// Un SVG est du texte qui contient une balise `<svg` (éventuellement après un prologue XML,
+/// des commentaires ou un DOCTYPE), ou un SVGZ (gzip).
+fn looks_like_svg(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        return false; // gzip : décidé par l'extension (.svgz n'est pas accepté à l'import)
+    }
+    let head = &bytes[..bytes.len().min(4096)];
+    let Ok(text) = std::str::from_utf8(head).or_else(|e| std::str::from_utf8(&head[..e.valid_up_to()])) else {
+        return false;
+    };
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    (t.starts_with('<')) && t.contains("<svg")
+}
+
+/// Polices du système, chargées seulement si un SVG contient du texte.
+static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
+
+fn parse_svg(bytes: &[u8]) -> Result<usvg::Tree> {
+    let resolvers = usvg::Resolvers { font: &*FONTS, ..Default::default() };
+    usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers).map_err(|e| Error::Decode(e.to_string()))
+}
+
+/// Lit les informations d'un fichier (format, dimensions, taille, empreinte).
+pub fn inspect(path: &Path) -> Result<FileInfo> {
+    let bytes = std::fs::read(path)?;
+    let meta = std::fs::metadata(path)?;
+    let mut info = inspect_bytes(&bytes, path)?;
+    info.modified_ms = modified_ms(&meta);
+    Ok(info)
+}
+
+/// Informations d'un contenu sans fichier (téléchargé ou collé). `name` sert seulement d'indice
+/// d'extension quand le contenu ne suffit pas à reconnaître le format.
+pub fn inspect_bytes(bytes: &[u8], name: &Path) -> Result<FileInfo> {
+    let format = Format::detect(bytes, name)
+        .ok_or_else(|| Error::UnsupportedFormat(name.file_name().unwrap_or_default().to_string_lossy().into_owned()))?;
+    let (width, height, sizes) = dimensions(bytes, format)?;
+    // Un rendu impossible ne doit pas empêcher l'import : clarté neutre, empreinte vide
+    let (tone, fingerprint) = match analyze(bytes, format) {
+        Ok((tone, fingerprint)) => (Some(tone), Some(fingerprint)),
+        Err(_) => (Some(Tone { framed: Some(false), ..Tone::default() }), Some(String::new())),
+    };
+    Ok(FileInfo { format: Some(format), width, height, sizes, bytes: bytes.len() as u64, modified_ms: 0, sha256: sha256(bytes), tone, fingerprint })
+}
+
+/// Clarté et empreinte visuelle, sur un seul rendu de 48 px.
+pub fn analyze(bytes: &[u8], format: Format) -> Result<(Tone, String)> {
+    let img = render_square(bytes, format, 48)?;
+    Ok((tone_of(&img), fingerprint_of(&img)))
+}
+
+/// Clarté d'une icône, mesurée sur un rendu de 48 px (assez pour juger, rapide à calculer).
+pub fn tone(bytes: &[u8], format: Format) -> Result<Tone> {
+    Ok(tone_of(&render_square(bytes, format, 48)?))
+}
+
+/// Empreinte visuelle : 64 bits de dHash (sens des écarts de clarté entre pixels voisins, sur l'icône posée
+/// sur du blanc) puis 64 bits de silhouette (pixels opaques). Une même icône à une autre taille, dans un
+/// autre format ou légèrement retouchée garde presque la même empreinte.
+pub fn fingerprint_of(img: &RgbaImage) -> String {
+    let gray = image::GrayImage::from_fn(img.width(), img.height(), |x, y| {
+        let p = img.get_pixel(x, y);
+        let a = p[3] as f32 / 255.0;
+        let luma = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
+        image::Luma([(luma * a + 255.0 * (1.0 - a)).round() as u8])
+    });
+    let small = imageops::resize(&gray, 9, 8, imageops::FilterType::Triangle);
+    let mut dhash: u64 = 0;
+    for y in 0..8 {
+        for x in 0..8 {
+            dhash = dhash << 1 | u64::from(small.get_pixel(x, y)[0] < small.get_pixel(x + 1, y)[0]);
+        }
+    }
+    let alpha = image::GrayImage::from_fn(img.width(), img.height(), |x, y| image::Luma([img.get_pixel(x, y)[3]]));
+    let small = imageops::resize(&alpha, 8, 8, imageops::FilterType::Triangle);
+    let mut mask: u64 = 0;
+    for p in small.pixels() {
+        mask = mask << 1 | u64::from(p[0] > 127);
+    }
+    format!("{dhash:016x}{mask:016x}")
+}
+
+fn tone_of(img: &RgbaImage) -> Tone {
+    let (mut visible, mut dark, mut light) = (0u32, 0u32, 0u32);
+    // Pixels qui se verraient encore sur un fond sombre, ou sur un fond clair
+    let (mut on_dark, mut on_light) = (0u32, 0u32);
+    // Rectangle occupé par le dessin
+    let (mut left, mut top, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
+    for (x, y_pos, p) in img.enumerate_pixels() {
+        // Les pixels presque transparents (ombres, anticrénelage) ne comptent pas
+        if p[3] < 128 {
+            continue;
+        }
+        visible += 1;
+        (left, top) = (left.min(x), top.min(y_pos));
+        (right, bottom) = (right.max(x), bottom.max(y_pos));
+        // Clarté perçue (L* de CIELAB, de 0 à 100) : un rouge vif n'est pas « sombre », un gris anthracite si
+        let lin = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let y = 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
+        let lightness = if y > 0.008856 { 116.0 * y.cbrt() - 16.0 } else { 903.3 * y };
+        if lightness < 25.0 {
+            dark += 1;
+        } else if lightness > 92.0 {
+            light += 1;
+        }
+        on_dark += u32::from(lightness > 45.0);
+        on_light += u32::from(lightness < 75.0);
+    }
+    if visible == 0 {
+        return Tone { framed: Some(false), ..Tone::default() };
+    }
+    let share = |n: u32| n as f32 / visible as f32;
+    // Un fond propre : une forme pleine (un disque remplit 78 % de son carré, une icône d'app 95 %) qui
+    // contient assez de pixels détachés de l'apparence où elle se confondrait. Un logo noir posé sur du
+    // transparent, même rond mais ajouré, n'en a pas.
+    let solid = visible as f32 / ((right - left + 1) * (bottom - top + 1)) as f32 >= 0.74;
+    let readable = if dark >= light { share(on_dark) } else { share(on_light) } >= 0.08;
+    Tone { dark: share(dark), light: share(light), framed: Some(solid && readable) }
+}
+
+pub fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Dimensions (et tailles contenues pour ICO / ICNS).
+fn dimensions(bytes: &[u8], format: Format) -> Result<(u32, u32, Vec<u32>)> {
+    match format {
+        Format::Svg => {
+            let size = parse_svg(bytes)?.size();
+            Ok((size.width().round() as u32, size.height().round() as u32, Vec::new()))
+        }
+        Format::Ico => {
+            let dir = ico::IconDir::read(Cursor::new(bytes)).map_err(|e| Error::Decode(e.to_string()))?;
+            let mut sizes: Vec<u32> = dir.entries().iter().map(|e| e.width().max(e.height())).collect();
+            sizes.sort_unstable();
+            sizes.dedup();
+            let largest = dir.entries().iter().max_by_key(|e| e.width() * e.height());
+            let (w, h) = largest.map(|e| (e.width(), e.height())).unwrap_or((0, 0));
+            Ok((w, h, sizes))
+        }
+        Format::Icns => {
+            let family = icns::IconFamily::read(Cursor::new(bytes)).map_err(|e| Error::Decode(e.to_string()))?;
+            let mut sizes: Vec<u32> = family.available_icons().iter().map(|t| t.pixel_width()).collect();
+            sizes.sort_unstable();
+            sizes.dedup();
+            let largest = sizes.last().copied().unwrap_or(0);
+            Ok((largest, largest, sizes))
+        }
+        _ => {
+            let reader = image::ImageReader::new(Cursor::new(bytes))
+                .with_guessed_format()
+                .map_err(|e| Error::Decode(e.to_string()))?;
+            let (w, h) = reader.into_dimensions().map_err(|e| Error::Decode(e.to_string()))?;
+            Ok((w, h, Vec::new()))
+        }
+    }
+}
+
+/// Image du fichier à sa taille naturelle (pour un SVG : sa taille déclarée, limitée à
+/// [`MAX_RENDER`] ; pour un ICO ou un ICNS : la plus grande image contenue).
+pub fn decode(bytes: &[u8], format: Format) -> Result<RgbaImage> {
+    match format {
+        Format::Svg => {
+            let tree = parse_svg(bytes)?;
+            let size = tree.size();
+            let longest = size.width().max(size.height());
+            // Les petits SVG (24 px, souvent) sont rendus plus grands : un export PNG ne doit pas être flou
+            let target = (longest.round() as u32).clamp(512, MAX_RENDER);
+            render_svg_tree(&tree, target)
+        }
+        Format::Ico => {
+            let dir = ico::IconDir::read(Cursor::new(bytes)).map_err(|e| Error::Decode(e.to_string()))?;
+            let entry = dir
+                .entries()
+                .iter()
+                .max_by_key(|e| (e.width() * e.height(), e.bits_per_pixel()))
+                .ok_or_else(|| Error::Decode("empty ICO file".into()))?;
+            let img = entry.decode().map_err(|e| Error::Decode(e.to_string()))?;
+            RgbaImage::from_raw(img.width(), img.height(), img.into_rgba_data())
+                .ok_or_else(|| Error::Decode("bad ICO image".into()))
+        }
+        Format::Icns => {
+            let family = icns::IconFamily::read(Cursor::new(bytes)).map_err(|e| Error::Decode(e.to_string()))?;
+            let mut types = family.available_icons();
+            types.sort_by_key(|t| std::cmp::Reverse(t.pixel_width()));
+            // Le plus grand d'abord ; un type illisible (JPEG 2000, par exemple) laisse la place au suivant
+            for t in types {
+                if let Ok(img) = family.get_icon_with_type(t) {
+                    let img = img.convert_to(icns::PixelFormat::RGBA);
+                    let (w, h) = (img.width(), img.height());
+                    if let Some(rgba) = RgbaImage::from_raw(w, h, img.into_data().into_vec()) {
+                        return Ok(rgba);
+                    }
+                }
+            }
+            Err(Error::Decode("no readable image in ICNS file".into()))
+        }
+        _ => image::load_from_memory(bytes)
+            .map(DynamicImage::into_rgba8)
+            .map_err(|e| Error::Decode(e.to_string())),
+    }
+}
+
+/// Image carrée de `size` × `size` pixels : l'icône y est centrée, à la plus grande taille qui
+/// tient, sur un fond transparent. Un SVG est rendu directement à cette taille (net) ; une image
+/// bitmap est redimensionnée.
+pub fn render_square(bytes: &[u8], format: Format, size: u32) -> Result<RgbaImage> {
+    let size = size.max(1);
+    if format == Format::Svg {
+        return render_svg_tree(&parse_svg(bytes)?, size);
+    }
+    Ok(fit_square(&decode(bytes, format)?, size))
+}
+
+fn render_svg_tree(tree: &usvg::Tree, size: u32) -> Result<RgbaImage> {
+    let mut pixmap = tiny_skia::Pixmap::new(size, size).ok_or_else(|| Error::Encode("bad size".into()))?;
+    let svg = tree.size();
+    let scale = size as f32 / svg.width().max(svg.height());
+    let dx = (size as f32 - svg.width() * scale) / 2.0;
+    let dy = (size as f32 - svg.height() * scale) / 2.0;
+    let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy);
+    resvg::render(tree, transform, &mut pixmap.as_mut());
+    // tiny-skia travaille en alpha prémultiplié ; PNG, ICO et ICNS attendent l'alpha direct
+    let data: Vec<u8> = pixmap
+        .pixels()
+        .iter()
+        .flat_map(|p| {
+            let c = p.demultiply();
+            [c.red(), c.green(), c.blue(), c.alpha()]
+        })
+        .collect();
+    RgbaImage::from_raw(size, size, data).ok_or_else(|| Error::Encode("bad pixmap".into()))
+}
+
+/// Redimensionne en gardant les proportions et centre sur un carré transparent.
+pub fn fit_square(img: &RgbaImage, size: u32) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    if w == size && h == size {
+        return img.clone();
+    }
+    let longest = w.max(h).max(1) as f32;
+    let nw = ((w as f32 * size as f32 / longest).round() as u32).max(1);
+    let nh = ((h as f32 * size as f32 / longest).round() as u32).max(1);
+    // Agrandir une petite image en Lanczos crée des halos : on garde des pixels nets
+    let filter = if nw > w { imageops::FilterType::Nearest } else { imageops::FilterType::Lanczos3 };
+    let resized = imageops::resize(img, nw, nh, filter);
+    let mut canvas = RgbaImage::new(size, size);
+    imageops::overlay(&mut canvas, &resized, ((size - nw) / 2) as i64, ((size - nh) / 2) as i64);
+    canvas
+}
+
+/// Encode en PNG.
+pub fn png_bytes(img: &RgbaImage) -> Result<Vec<u8>> {
+    let mut out = Cursor::new(Vec::new());
+    img.write_to(&mut out, ImageFormat::Png).map_err(|e| Error::Encode(e.to_string()))?;
+    Ok(out.into_inner())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub const STAR: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z" fill="#f5a524"/></svg>"##;
+
+    pub fn red_png(w: u32, h: u32) -> Vec<u8> {
+        let img = RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
+        png_bytes(&img).unwrap()
+    }
+
+    #[test]
+    fn measures_how_dark_or_light_an_icon_is() {
+        // Texte presque noir (le cas du logo SNMP, invisible en mode sombre)
+        let dark = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#262223"/></svg>"##;
+        let tone = super::tone(dark.as_bytes(), Format::Svg).unwrap();
+        assert!(tone.dark > 0.95 && tone.light < 0.05);
+        let white = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="#fff"/></svg>"##;
+        assert!(super::tone(white.as_bytes(), Format::Svg).unwrap().light > 0.95);
+        let red = super::tone(&red_png(8, 8), Format::Png).unwrap();
+        assert_eq!((red.dark, red.light), (0.0, 0.0));
+        // Entièrement transparente : neutre
+        let empty = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>"##;
+        assert_eq!(super::tone(empty.as_bytes(), Format::Svg).unwrap(), Tone { framed: Some(false), ..Tone::default() });
+        let framed = |body: &str| {
+            let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{body}</svg>"#);
+            super::tone(svg.as_bytes(), Format::Svg).unwrap().framed.unwrap()
+        };
+        // Pastille sombre avec un dessin clair, icône blanche avec un dessin foncé : pas besoin de fond
+        assert!(framed(r##"<circle cx="12" cy="12" r="12" fill="#111"/><rect x="7" y="7" width="10" height="10" fill="#fff"/>"##));
+        assert!(framed(r##"<rect width="24" height="24" fill="#fff"/><rect x="6" y="6" width="12" height="12" fill="#d00"/>"##));
+        // Disque noir uni, ou trait noir sur transparent : le fond de contraste reste utile
+        assert!(!framed(r##"<circle cx="12" cy="12" r="12" fill="#000"/>"##));
+        assert!(!framed(r##"<path d="M2 2h20v3H2zM2 10h20v3H2z" fill="#000"/><circle cx="12" cy="20" r="3" fill="#0af"/>"##));
+    }
+
+    #[test]
+    fn detects_formats_by_content() {
+        let p = Path::new("whatever.bin");
+        assert_eq!(Format::detect(STAR.as_bytes(), p), Some(Format::Svg));
+        let xml = format!("<?xml version=\"1.0\"?>\n<!-- c -->\n{STAR}");
+        assert_eq!(Format::detect(xml.as_bytes(), p), Some(Format::Svg));
+        assert_eq!(Format::detect(&red_png(4, 4), p), Some(Format::Png));
+        assert_eq!(Format::detect(b"icns\0\0\0\x08", p), Some(Format::Icns));
+        assert_eq!(Format::detect(b"hello", p), None);
+        assert_eq!(Format::detect(b"hello", Path::new("a.ICO")), Some(Format::Ico));
+    }
+
+    #[test]
+    fn svg_renders_centered_and_sharp() {
+        let img = render_square(STAR.as_bytes(), Format::Svg, 256).unwrap();
+        assert_eq!(img.dimensions(), (256, 256));
+        // Le centre de l'étoile est opaque, le coin est transparent
+        assert_eq!(img.get_pixel(128, 128)[3], 255);
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
+    }
+
+    #[test]
+    fn bitmap_keeps_its_proportions() {
+        let img = render_square(&red_png(40, 20), Format::Png, 100).unwrap();
+        assert_eq!(img.dimensions(), (100, 100));
+        assert_eq!(img.get_pixel(50, 50)[3], 255);
+        // bandes transparentes en haut et en bas
+        assert_eq!(img.get_pixel(50, 5)[3], 0);
+        assert_eq!(img.get_pixel(50, 95)[3], 0);
+    }
+
+    #[test]
+    fn inspect_reads_svg_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("star.svg");
+        std::fs::write(&path, STAR).unwrap();
+        let info = inspect(&path).unwrap();
+        assert_eq!(info.format, Some(Format::Svg));
+        assert_eq!((info.width, info.height), (24, 24));
+        assert_eq!(info.sha256.len(), 64);
+    }
+}

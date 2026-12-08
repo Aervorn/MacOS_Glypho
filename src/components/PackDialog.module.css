@@ -1,0 +1,62 @@
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  white-space: nowrap;
+}
+
+.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+}
+
+.check input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.label {
+  display: block;
+  font-weight: 500;
+}
+
+.help {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-s);
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 6px 26px;
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-s);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+
+.note {
+  margin: 10px 0 0;
+  font-size: var(--text-s);
+  color: var(--text-tertiary);
+}

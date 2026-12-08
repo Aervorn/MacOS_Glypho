@@ -1,0 +1,16 @@
+# macOS
+.DS_Store
+
+# Front (dépendances et build)
+node_modules/
+web-dist/
+
+# Rust / Tauri
+target/
+src-tauri/gen/
+
+# Release (scripts/make-dmg.sh, make-test-dmg.sh)
+dist/
+build/
+*.dmg
+*.app.tar.gz

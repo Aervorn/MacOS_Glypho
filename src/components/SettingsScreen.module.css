@@ -1,0 +1,185 @@
+/* Réglages de Nuvora : à la place de la grille, des cartes sur le fond de la fenêtre */
+.screen {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--titlebar-height);
+  padding: 0 16px 0 18px;
+  border-bottom: 1px solid var(--separator);
+}
+
+.header h2 {
+  margin: 0;
+  font-size: var(--text-l);
+  font-weight: 600;
+}
+
+.spacer {
+  flex: 1;
+  align-self: stretch;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+/* Deux colonnes dès que la place le permet, sinon une */
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 312px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+/* Panneau : une carte blanche (gris foncé en sombre) ; sa teinte ne colore que l'icône du titre */
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 20px;
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+.panel h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 -6px;
+  font-size: var(--text-l);
+  font-weight: 600;
+}
+
+.panel h3 svg {
+  color: var(--tint);
+}
+
+.panel p {
+  margin: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.groupTitle {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+
+.inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.select {
+  max-width: 260px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-segment);
+  color: var(--text);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.footer {
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.muted {
+  color: var(--text-secondary);
+}
+
+.path {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.fontPreview {
+  font-size: var(--text-m);
+  color: var(--text-secondary);
+}
+
+.themes {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.themeDot {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: AccentColor;
+}
+
+/* « Couleur de macOS » : un disque multicolore, pour la distinguer des teintes fixes */
+.themeSystem {
+  background: conic-gradient(var(--tag-red), var(--tag-yellow), var(--tag-green), var(--tag-blue), var(--tag-violet), var(--tag-red));
+}
+
+.themeSelected {
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 0 0 4px var(--text);
+}
+
+.themeName {
+  margin-left: 4px;
+  color: var(--text-secondary);
+}
+
+.warning {
+  color: var(--warning);
+}

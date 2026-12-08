@@ -1,0 +1,12 @@
+{
+  "productName": "Glypho Test",
+  "identifier": "io.github.aervorn.glypho.test",
+  "bundle": {
+    "targets": [
+      "app"
+    ],
+    "macOS": {
+      "signingIdentity": "Aervorn Code Signing"
+    }
+  }
+}

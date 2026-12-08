@@ -1,0 +1,254 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Design/Glypho-icon-dark.svg" />
+    <img src="Design/Glypho-icon.svg" width="128" alt="Icône de Glypho" />
+  </picture>
+</p>
+
+<h1 align="center">Glypho</h1>
+
+<p align="center">
+  <a href="https://github.com/Aervorn/MacOS_Glypho/releases/latest"><img src="https://img.shields.io/github/v/release/Aervorn/MacOS_Glypho?label=version&color=2DD4BF" alt="Dernière version" /></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-0F1B2D?logo=apple&logoColor=white" alt="macOS 14+" />
+  <img src="https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-universelle-2563EB" alt="App universelle" />
+  <img src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white" alt="Tauri 2" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-14B8A6" alt="Licence MIT" /></a>
+</p>
+
+<p align="center">
+  <a href="README.md">🇬🇧 English</a> · 🇫🇷 Français
+</p>
+
+---
+
+Glypho est un gestionnaire d'icônes pour macOS.
+
+Dépose-y tes fichiers SVG, PNG, ICO ou ICNS, range-les avec des tags, retrouve n'importe lequel en une seconde, prévisualise-les sur un fond clair, sombre ou transparent, et exporte-les dans le format dont tu as besoin — PNG à n'importe quelle taille, ICO multi-tailles pour Windows, ICNS pour macOS. Ta bibliothèque est un simple dossier que tu choisis : les fichiers des icônes restent lisibles dans le Finder, et la bibliothèque peut vivre sur iCloud Drive pour te suivre d'un Mac à l'autre.
+
+Glypho est une app [Tauri](https://tauri.app) (cœur en Rust, interface en React), en français et en anglais, avec une apparence claire, sombre ou automatique.
+
+> [!NOTE]
+> **Réalisé avec l'aide d'une IA.** Glypho est un projet personnel que j'ai construit avec [Claude](https://claude.ai), l'assistant IA d'Anthropic : mes compétences seules n'auraient pas suffi à le coder entièrement moi-même. J'ai décidé de ce que l'app devait faire, fait les choix de design et je teste chaque version ; Claude a écrit une grande partie du code. Autant le dire franchement.
+
+## 📸 Captures d'écran
+
+> [!TIP]
+> Les captures d'écran arriveront avec la première version publique.
+
+## ✨ Fonctionnalités
+
+### 📥 Import
+
+- **Glisser-déposer** des fichiers — ou des dossiers entiers, sous-dossiers compris — sur la fenêtre, ou bouton **Importer** (⌘O).
+- Formats : **SVG**, **PNG**, **ICO**, **ICNS**, **JPEG**, **GIF**, **WebP**, **BMP** et **TIFF**. Le format est reconnu d'après le contenu du fichier, pas seulement son extension.
+- **Rechercher en ligne** (⌥⌘O, ou le globe de l'en-tête) et importer plusieurs résultats d'un coup, avec leur auteur, leur licence et leur page d'origine :
+  - **[macOSicons](https://macosicons.com)** : icônes d'apps façon macOS, en ICNS (clé personnelle gratuite à saisir, 50 recherches par mois) ;
+  - **[selfh.st/icons](https://selfh.st/icons/)** et **[Dashboard Icons](https://github.com/homarr-labs/dashboard-icons)** : logos de services et de logiciels auto-hébergés, avec leurs variantes claire et sombre ;
+  - **[Iconify](https://iconify.design)** : plus de 200 000 icônes libres en SVG, dans la couleur de ton choix.
+- **Depuis une adresse web** (⇧⌘O) : une adresse par ligne ; chacune est gardée comme source de l'icône.
+- **Coller** (⌘V) des fichiers copiés dans le Finder, une image, du code SVG ou une adresse.
+- **Pas de doublons** : un fichier dont le contenu est déjà dans la bibliothèque n'est pas importé une deuxième fois, quel que soit son nom.
+- **Informations des SVG** : le titre, la description, l'auteur, la licence et la source écrits dans le fichier remplissent les champs vides ; le titre sert de nom à un fichier au nom passe-partout (`icon.svg`…).
+- **Doublons presque identiques** : après un import (ou avec le bouton de l'en-tête, ou Fichier › Rechercher les doublons), Glypho repère les icônes au même dessin — autre taille, autre nom, autre format — et propose de les **fusionner** : celle que tu gardes reçoit les tags, le favori et les informations des autres, qui vont à la Corbeille. « Pas des doublons » est retenu.
+- Importer pendant qu'un tag est sélectionné donne directement ce tag aux nouvelles icônes.
+
+### 🗂️ Ranger avec des tags
+
+- Les **tags** apparaissent comme des dossiers dans la barre latérale, chacun avec sa couleur et, si tu veux, un **symbole** : un emoji, une icône Lucide ou une icône de ta propre bibliothèque. Une icône peut avoir **autant de tags que tu veux** : elle se retrouve alors dans plusieurs dossiers à la fois.
+- **Glisse des icônes sur un tag** (ou sur Favoris) dans la barre latérale, ou passe par l'inspecteur et le menu du clic droit.
+- **Réorganise les tags** en les glissant dans la barre latérale, et glisse un tag sur un autre pour créer des **sous-catégories** (ou clic droit › Nouveau sous-tag). Un tag montre aussi les icônes de ses sous-tags.
+- Les sections **Tags** et **Formats** se replient, comme chaque tag qui a des sous-tags, et la barre latérale se masque (⌃⌘S).
+- **Renommer** une icône (↩ ou clic droit) renomme aussi son fichier : la bibliothèque reste propre dans le Finder.
+- **Favoris**, **Ajoutées récemment** (7 jours), **Sans tag**, et une entrée par **format** (SVG, PNG, ICO, ICNS, autres images).
+- **Supprimer** met les fichiers à la **Corbeille** : tu peux toujours les récupérer depuis le Finder.
+
+### 🔎 Recherche
+
+- Recherche instantanée (⌘F) dans le nom, le nom du fichier, les tags, l'auteur, la licence, la source, les notes, le format et les dimensions (`512x512`).
+- Majuscules et accents sont ignorés ; plusieurs mots affinent les résultats.
+- Tri par date d'ajout, nom, format ou dimensions, croissant ou décroissant.
+
+### 🧠 Collections intelligentes
+
+Tape une recherche, puis clique sur le **marque-page** de l'en-tête (ou Fichier › Enregistrer la recherche comme collection…) : elle reste dans la barre latérale et **se met à jour toute seule**. La collection retient aussi la vue de départ (un tag, les favoris, un format…). Clic droit pour la modifier ou la supprimer, sans toucher aux icônes.
+
+### ⚡ Recherche rapide
+
+**⌥⇧Espace**, depuis n'importe quelle app, ouvre un panneau de recherche façon Spotlight sans faire passer Glypho devant.
+
+- **Glisse** une icône vers Figma, Xcode ou le Finder, dans son format d'origine ou en SVG, PNG (taille au choix), ICO ou ICNS (Tab change de format).
+- **↩** copie l'icône, **⌘↩** la montre dans Glypho, **Échap** referme le panneau.
+- Le raccourci se change (ou la fonction se coupe) dans les réglages.
+
+> [!NOTE]
+> La destination reçoit toujours une copie : le fichier de ta bibliothèque n'est ni déplacé ni modifié. Tant que la recherche rapide est active, fermer la fenêtre laisse Glypho tourner ; ⌘Q le quitte.
+
+### 🖱️ Glisser vers d'autres apps
+
+**Glisse une ou plusieurs icônes hors de la fenêtre**, vers le Finder, Figma, Xcode… La destination reçoit des copies dans leur format d'origine ; ta bibliothèque ne change pas.
+
+### 👁️ Aperçu
+
+- **Grille de vignettes** réglable (curseur, ⌘+ / ⌘−). Les SVG restent nets à toutes les tailles ; les petites icônes bitmap sont affichées en pixels nets au lieu d'être floues.
+- **Inspecteur** avec un grand aperçu sur fond **damier**, **clair** ou **sombre** — pratique pour vérifier une icône dans les deux apparences.
+- **Coup d'œil** (Espace ou double-clic) : un grand aperçu et l'icône à 16, 32, 64 et 128 px ; ← → passent aux icônes voisines.
+- Pour un fichier ICO ou ICNS, l'inspecteur liste toutes les tailles qu'il contient.
+
+### 📊 Statistiques
+
+**Statistiques**, en bas de la barre latérale : nombre d'icônes, taille totale et moyenne, répartition par format, part vectorielle, rangement (tags, auteur, licence), tags les plus fournis et fichiers les plus lourds.
+
+### 🏷️ Métadonnées
+
+Chaque icône garde son **auteur**, sa **licence** (avec des suggestions courantes : MIT, Apache-2.0, CC0, CC BY…), son adresse **source** (qui s'ouvre dans ton navigateur), sa **date de création** et des **notes** libres, ainsi que les informations du fichier : format, dimensions, tailles contenues, poids et date d'ajout. Tout est cherchable.
+
+### 🔄 Conversion et export
+
+Sélectionne une ou plusieurs icônes, puis **Exporter** (⌘E) et choisis les formats :
+
+| Format | Ce que tu obtiens |
+|---|---|
+| **SVG** | Le fichier d'origine pour une icône SVG. Pour une icône bitmap, un SVG qui contient l'image, ou son tracé si elle est monochrome et que tu le demandes |
+| **PNG** | Au choix 16, 24, 32, 48, 64, 128, 256, 512, 1024 px, ou la taille d'origine |
+| **ICO** | Une icône Windows avec toutes les tailles de 16 à 256 px |
+| **ICNS** | Une icône macOS avec toutes les tailles de 16 à 1024 px, Retina compris |
+
+Les icônes SVG sont dessinées directement à chaque taille (nettes, jamais agrandies depuis une petite image). Une image qui n'est pas carrée est centrée sur un carré transparent. Un fichier existant n'est **jamais écrasé** : un numéro est ajouté au nom.
+
+> [!IMPORTANT]
+> Exportée en SVG, une image bitmap (PNG, ICO…) est **intégrée** dans le fichier SVG. L'option **Vectoriser les images monochromes** trace en vrais chemins les pictogrammes d'une seule couleur ; le résultat est une approximation, et les images en plusieurs couleurs restent intégrées. Utilise le SVG d'origine quand tu l'as.
+
+**Exporter en pack** (⇧⌘E, ou clic droit sur des icônes ou un tag) crée un nouveau dossier prêt à l'emploi avec, au choix :
+
+- un **sprite SVG** (un `<symbol>` par icône, les icônes d'une seule couleur en `currentColor`) ;
+- un **catalogue d'assets Xcode** (`.xcassets`), en SVG vectoriel ou en PNG @1x/@2x/@3x ;
+- des **composants React** (TypeScript en `currentColor` ou aux couleurs d'origine, ou JavaScript), avec un `index`.
+
+**Copier** (⌘C) met les icônes sélectionnées dans le presse-papiers à la fois comme fichiers, en PNG et en SVG : colle-les dans le Finder, Figma, Keynote… Tu peux aussi copier seulement le **code SVG** (clic droit › Copier le code SVG), ou afficher le fichier dans le Finder.
+
+### 🎨 Apparence et langues
+
+- Apparence **claire**, **sombre** ou **automatique** (suit macOS, y compris quand il bascule en cours de journée), avec un bouton soleil / lune dans l'en-tête pour basculer vite, sept thèmes de couleur (couleur d'accentuation de macOS par défaut) et choix de la police de l'interface.
+- Interface en **français** et en **anglais**, barre des menus et notes de version des mises à jour comprises.
+- **⌘,** ouvre les réglages ; la fenêtre retient sa taille et sa position.
+
+## 📁 Ta bibliothèque
+
+Au premier lancement, Glypho demande le dossier qui contiendra ta bibliothèque. Choisis un dossier vide pour en commencer une nouvelle, ou un dossier qui contient déjà une bibliothèque Glypho.
+
+```
+Mes icônes/
+├── Icons/              ← tes fichiers d'icônes, avec des noms lisibles
+│   ├── GitHub.svg
+│   ├── Home Assistant.png
+│   └── …
+└── .glypho/            ← les informations de Glypho (caché)
+    ├── library.json
+    ├── tags.json
+    └── icons/<id>.json ← tags et métadonnées, un petit fichier par icône
+```
+
+> [!TIP]
+> **Mets la bibliothèque sur iCloud Drive** pour t'en servir sur plusieurs Mac. Chaque icône a son propre fichier d'informations : deux Mac qui modifient des icônes différentes ne touchent jamais le même fichier.
+
+Les fichiers ajoutés au dossier `Icons` ou retirés depuis le Finder sont pris en compte quand tu reviens dans Glypho. Tu peux changer de dossier à tout moment (Fichier › Changer de dossier de bibliothèque…, ou Réglages › Bibliothèque).
+
+## 🧩 Compatibilité
+
+**macOS 14 (Sonoma) ou plus récent**, sur Mac Apple Silicon et Intel. Sous macOS 26, l'icône de l'app suit l'apparence claire ou sombre du Dock.
+
+## 🔒 Confidentialité
+
+Glypho ne collecte rien et n'envoie rien sur toi : pas de compte, pas de statistiques, pas de pistage. Les seules requêtes réseau sont la recherche d'une nouvelle version sur GitHub (désactivable dans Réglages › Mises à jour) et celles que tu déclenches : recherche en ligne (envoyée au service choisi) et import depuis une adresse. Tes icônes restent dans le dossier que tu as choisi ; les réglages de Glypho sont dans `~/Library/Application Support/io.github.aervorn.glypho/` et son cache de vignettes dans `~/Library/Caches/io.github.aervorn.glypho/`.
+
+## 📥 Installation
+
+1. Télécharge `Glypho-x.y.z.dmg` depuis la [dernière version](https://github.com/Aervorn/MacOS_Glypho/releases/latest).
+2. Ouvre-le et glisse **Glypho** sur le dossier **Applications**.
+3. Lance Glypho depuis ton dossier Applications.
+
+> [!WARNING]
+> **Glypho n'est pas notarisé par Apple.** Il est signé avec le certificat personnel de l'auteur, pas avec un compte Apple Developer payant : macOS le bloque donc à la première ouverture. C'est normal, il suffit de l'autoriser une fois :
+>
+> 1. Ouvre Glypho : macOS indique qu'il ne peut pas le vérifier. Clique sur **OK**.
+> 2. Ouvre **Réglages Système › Confidentialité et sécurité** et descends jusqu'à la section **Sécurité**.
+> 3. À côté du message concernant Glypho, clique sur **Ouvrir quand même**, puis confirme avec ton mot de passe.
+>
+> Sous macOS 14 (Sonoma), tu peux aussi faire un clic droit sur l'app et choisir **Ouvrir**.
+>
+> Depuis le Terminal : `xattr -dr com.apple.quarantine /Applications/Glypho.app`
+>
+> Tu peux vérifier que le téléchargement est authentique en comparant son empreinte SHA-256 (`shasum -a 256 Glypho-x.y.z.dmg`) avec celle indiquée dans les notes de version.
+
+## 🔄 Mises à jour
+
+Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Rechercher les mises à jour…**) et affiche les nouveautés **dans la langue que tu as choisie**. Les mises à jour sont signées, et Glypho refuse tout fichier qui n'a pas été signé par l'auteur.
+
+## ⌨️ Raccourcis clavier
+
+| Raccourci | Action |
+|---|---|
+| ⌘O | Importer des icônes |
+| ⌥⌘O | Rechercher des icônes en ligne |
+| ⇧⌘O | Importer depuis une adresse |
+| ⌘C / ⌘V | Copier les icônes sélectionnées / coller des icônes |
+| ⌘E | Exporter la sélection |
+| ⇧⌘E | Exporter en pack |
+| ⌘F | Rechercher |
+| ⌥⇧Espace | Recherche rapide, depuis n'importe quelle app (réglable) |
+| ⌘A | Tout sélectionner |
+| ⇧⌘N | Nouveau tag |
+| ⌘+ / ⌘− | Vignettes plus grandes / plus petites |
+| ⌃⌘S | Afficher ou masquer la barre latérale |
+| ⌘, | Réglages |
+| Espace | Coup d'œil |
+| ↩ | Renommer |
+| ⌫ | Mettre à la Corbeille |
+| ← → ↑ ↓ | Se déplacer dans la grille (⇧ pour étendre la sélection) |
+| ⌘-clic / ⇧-clic | Ajouter à la sélection / sélectionner une plage |
+
+## 📝 Historique des versions
+
+### 0.1.0
+- Première version : bibliothèque dans le dossier de ton choix (iCloud Drive bienvenu), import par glisser-déposer de fichiers et de dossiers (SVG, PNG, ICO, ICNS, JPEG, GIF, WebP, BMP, TIFF) avec détection des doublons, tags multiples affichés comme des dossiers dans la barre latérale (réorganisables, avec sous-tags), statistiques de la collection, recherche instantanée, panneau de recherche rapide avec raccourci global et glisser vers Figma, Xcode ou le Finder (comme depuis la grille), collections intelligentes (recherches enregistrées), lecture des informations incluses dans les SVG, vectorisation optionnelle des images monochromes, aperçu sur fond damier / clair / sombre et Coup d'œil, métadonnées (auteur, licence, source, date, notes), export en SVG, PNG (16 à 1024 px), ICO et ICNS, français et anglais, apparence claire / sombre / automatique, mises à jour automatiques signées.
+
+## 🛠️ Compiler depuis les sources
+
+Prérequis : macOS 14 ou plus récent, [Rust](https://rustup.rs) (stable), Node.js et [pnpm](https://pnpm.io), et Xcode 26 pour compiler l'icône claire / sombre du Dock (avec un Xcode plus ancien, retire `icons/AppIcon.icon` de `bundle.icon` dans `src-tauri/tauri.conf.json`).
+
+```bash
+git clone https://github.com/Aervorn/MacOS_Glypho.git
+cd MacOS_Glypho
+pnpm install
+pnpm tauri dev      # lance l'app en développement
+```
+
+`cargo test -p glypho-core` lance les tests du cœur Rust, `pnpm test` ceux de l'interface, et `pnpm check:i18n` vérifie que les deux langues ont les mêmes textes. `pnpm tauri build` compile l'app ; aucun compte développeur Apple ni certificat n'est nécessaire.
+
+```
+crates/glypho-core/  cœur Rust sans Tauri : bibliothèque, formats, conversion et export
+src-tauri/           coque Tauri : commandes, menus, vignettes, mises à jour, bundle
+src/                 interface React (composants, langues fr / en)
+Design/              icône de l'app (make_icon.py, calques Icon Composer) et fond du DMG
+scripts/             make-dmg.sh (release), make-test-dmg.sh, setup-updater-key.sh, check-i18n.mjs
+```
+
+Pour fabriquer un DMG comme ceux publiés, `scripts/make-dmg.sh` compile l'app universelle, vérifie sa signature, puis crée l'image disque et `latest.json` (mises à jour Tauri). Il faut [create-dmg](https://github.com/create-dmg/create-dmg), un certificat de signature dont le nom est indiqué en haut du script, et la clé de mise à jour de Tauri (sa clé publique est dans `src-tauri/tauri.conf.json` ; pour signer avec ta propre clé, lance `scripts/setup-updater-key.sh` avec `TAURI_SIGNING_PRIVATE_KEY_PATH`).
+
+## 🤝 Contribuer et signaler un problème
+
+Les signalements de bugs, les idées et les pull requests sont les bienvenus !
+
+- **Une icône qui s'importe ou s'exporte mal ?** [Ouvre une issue](https://github.com/Aervorn/MacOS_Glypho/issues/new) avec le fichier (si tu peux le partager), ta version de macOS, ce que tu attendais et ce qui s'est passé.
+- **Une idée ?** Ouvre une issue pour en discuter d'abord.
+- **Une pull request ?** Garde-la centrée sur un seul changement. Les textes de l'interface sont dans `src/locales/fr.json` et `src/locales/en.json` : tout nouveau texte doit exister dans les deux.
+
+## ⚠️ Avertissement
+
+Glypho est fourni **« tel quel », sans aucune garantie**. L'auteur ne peut être tenu responsable d'une perte de données ou de tout autre dommage. Utilisation à tes risques.
+
+Les icônes que tu importes gardent leur propre licence : vérifie que tu as le droit de les utiliser et de les redistribuer. Les logos de marques restent la propriété de leurs détenteurs.
+
+## 📄 Licence
+
+Glypho est publié sous [licence MIT](LICENSE). Il s'appuie sur [resvg](https://github.com/linebender/resvg) pour le rendu des SVG et sur [image-rs](https://github.com/image-rs/image), [ico](https://github.com/mdsteele/rust-ico) et [icns](https://github.com/mdsteele/rust-icns) pour les formats bitmap, et sur [visioncortex](https://github.com/visioncortex/visioncortex) pour la vectorisation.

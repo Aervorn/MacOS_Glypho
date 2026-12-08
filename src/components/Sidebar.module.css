@@ -1,0 +1,369 @@
+/* Barre latérale de Nuvora : fond un peu plus soutenu que la grille, sections en capitales espacées */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--separator);
+  background: var(--bg-sidebar);
+}
+
+/* Hauteur de la barre de titre ; les boutons rouge / jaune / vert sont à gauche */
+.toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: var(--titlebar-height);
+  padding: 0 12px;
+}
+
+/* « BIBLIOTHÈQUE » : petit libellé au-dessus de la recherche */
+.heading {
+  margin: -6px 20px 8px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  margin: 0 12px 6px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  background: var(--selected);
+  box-shadow: var(--shadow-segment);
+  color: var(--text-tertiary);
+}
+
+.search:focus-within {
+  border-color: var(--accent);
+}
+
+.search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+}
+
+.search input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.clear {
+  display: flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--chip-bg);
+  color: var(--text-secondary);
+}
+
+.list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 12px;
+  overflow-y: auto;
+}
+
+/* Les quatre vues principales, séparées des sections qui suivent */
+.block {
+  margin-top: 6px;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--separator);
+}
+
+/* À la couleur du thème */
+.block .icon {
+  color: var(--accent);
+}
+
+.section {
+  margin-top: 10px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-bottom: 2px;
+  padding: 0 2px 0 4px;
+  border-radius: var(--radius-m);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* Titre cliquable d'une section : il la replie */
+.sectionToggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  text-transform: inherit;
+}
+
+.sectionToggle:hover {
+  color: var(--text-secondary);
+}
+
+.sectionName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sectionCount {
+  font-size: var(--text-s);
+  font-weight: 500;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionAction {
+  width: 20px;
+  height: 20px;
+  color: var(--text-tertiary);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 30px;
+  margin-bottom: 1px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-m);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-m);
+  text-align: left;
+}
+
+.row:hover {
+  background: var(--hover);
+}
+
+/* Ligne choisie : une pastille plus claire que le fond, légèrement détachée */
+.selected,
+.selected:hover {
+  background: var(--selected);
+  box-shadow: var(--shadow-segment);
+  font-weight: 500;
+}
+
+/* Cible possible pendant un glisser d'icônes */
+.dropTarget {
+  border-style: dashed;
+  border-color: var(--separator);
+}
+
+.dropTarget:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 18px;
+  color: var(--text-secondary);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  font-size: var(--text-s);
+  font-weight: 400;
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge {
+  padding: 1px 3px;
+  border-radius: 4px;
+  background: var(--chip-bg);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-secondary);
+}
+
+/* Ligne d'un tag : retrait selon sa profondeur, chevron s'il a des sous-tags */
+.tagRow {
+  position: relative;
+}
+
+.tagRow .row {
+  padding-left: calc(8px + var(--depth) * 14px);
+}
+
+.tagRow .nested {
+  padding-left: calc(18px + var(--depth) * 14px);
+}
+
+.disclosure {
+  position: absolute;
+  top: 7px;
+  left: calc(2px + var(--depth) * 14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.disclosure:hover {
+  color: var(--text);
+}
+
+/* Réorganisation d'un tag : trait entre deux lignes, ou ligne d'accueil mise en évidence */
+.dragging,
+.dragging .row {
+  cursor: grabbing;
+}
+
+.dragged {
+  opacity: 0.45;
+}
+
+.dropBefore::before,
+.dropAfter::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  left: calc(8px + var(--depth) * 14px);
+  z-index: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.dropBefore::before {
+  top: -1px;
+}
+
+.dropAfter::after {
+  bottom: -1px;
+}
+
+.dropInside,
+.tagRow .dropInside {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.empty {
+  margin: 2px 8px 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-tertiary);
+}
+
+/* Pied : réglages, version, résumé de la bibliothèque */
+.footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  padding: 8px 12px 12px;
+  border-top: 1px solid var(--separator);
+}
+
+.footerRow {
+  color: var(--text-secondary);
+}
+
+.footerRow:hover,
+.footerRow.selected {
+  color: var(--text);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-l);
+  background: var(--selected);
+  box-shadow: var(--shadow-segment);
+  text-align: left;
+}
+
+.summaryBadge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-m);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.summaryText {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.summaryText strong {
+  overflow: hidden;
+  font-size: var(--text-m);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail {
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

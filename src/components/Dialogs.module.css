@@ -1,0 +1,232 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--backdrop);
+}
+
+.dialog {
+  display: flex;
+  flex-direction: column;
+  width: 400px;
+  max-width: 92vw;
+  max-height: 88vh;
+  padding: 20px;
+  overflow-y: auto;
+  border-radius: var(--radius-card);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+}
+
+.title {
+  margin: 0 0 14px;
+  font-size: var(--text-l);
+  font-weight: 600;
+}
+
+.help {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  user-select: text;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+/* Boutons de Nuvora (mêmes formes que `.button` de global.css) */
+.button,
+.primary,
+.danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-segment);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 4%, var(--bg-elevated));
+}
+
+.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.danger {
+  border-color: transparent;
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
+.primary:hover:not(:disabled),
+.danger:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.button:disabled,
+.primary:disabled,
+.danger:disabled {
+  opacity: 0.45;
+}
+
+.swatches {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.swatch,
+.swatchActive {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+}
+
+.swatchActive {
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--text);
+}
+
+/* Tag : symbole à côté du nom */
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.symbolPreview {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  background: var(--bg);
+}
+
+.symbolHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 8px;
+}
+
+.sectionLabel {
+  flex: 1;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* Onglets compacts, comme les contrôles segmentés de macOS */
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--radius-m);
+  background: var(--chip-bg);
+}
+
+.segment,
+.segmentActive {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-s);
+}
+
+.segmentActive {
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-segment);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: var(--text-s);
+}
+
+.link:disabled {
+  color: var(--text-tertiary);
+}
+
+.symbolGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(30px, 1fr));
+  gap: 2px;
+  max-height: 176px;
+  padding: 4px;
+  overflow-y: auto;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-m);
+  background: var(--bg);
+}
+
+.cell,
+.cellActive {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+}
+
+.cell:hover {
+  background: var(--hover);
+}
+
+.cellActive {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.emoji {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.thumb {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.below {
+  margin-top: 8px;
+}
+
+/* Deux champs à la suite (collection : nom puis mots recherchés) */
+.dialog :global(.field + .field) {
+  margin-top: 8px;
+}

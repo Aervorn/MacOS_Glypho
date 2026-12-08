@@ -1,0 +1,33 @@
+[package]
+name = "glypho"
+description = "Glypho, gestionnaire d'icônes pour macOS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "glypho_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+trash = "5"
+# Téléchargement des icônes depuis une adresse web (TLS en Rust, sans OpenSSL)
+ureq = "2"
+# Recherche rapide : raccourci valable dans toutes les apps
+tauri-plugin-global-shortcut = "2"
+glypho-core = { path = "../crates/glypho-core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+# Panneau de recherche rapide (NSPanel) et glisser d'un fichier vers une autre app
+objc2-app-kit = "0.3"

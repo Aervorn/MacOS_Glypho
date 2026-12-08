@@ -1,0 +1,96 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+}
+
+.root {
+  position: fixed;
+}
+
+/* Comme Nuvora : carte sans bordure, ombre douce, lignes de 28 px */
+.menu {
+  min-width: 210px;
+  padding: 4px;
+  border-radius: var(--radius-l);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-menu);
+}
+
+.submenu {
+  position: absolute;
+  top: -4px;
+  left: calc(100% + 4px);
+}
+
+.flipped {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.itemWrap {
+  position: relative;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 0;
+  border-radius: var(--radius-s);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--text-m);
+  text-align: left;
+  white-space: nowrap;
+}
+
+/* Survol : la couleur du thème choisi, pleine */
+.item:hover:not(:disabled),
+.itemWrap:hover > .item:has(.chevron) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.item:hover:not(:disabled) .chevron,
+.itemWrap:hover > .item .chevron {
+  color: inherit;
+}
+
+.item:disabled {
+  color: var(--text-tertiary);
+}
+
+.danger {
+  color: var(--danger);
+}
+
+.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
+
+.icon {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 16px;
+}
+
+.label {
+  flex: 1;
+}
+
+.chevron {
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.separator {
+  height: 1px;
+  margin: 4px 8px;
+  background: var(--separator);
+}
