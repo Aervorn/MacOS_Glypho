@@ -53,10 +53,12 @@ Glypho est une app [Tauri](https://tauri.app) (cœur en Rust, interface en React
   - **[selfh.st/icons](https://selfh.st/icons/)** et **[Dashboard Icons](https://github.com/homarr-labs/dashboard-icons)** : logos de services et de logiciels auto-hébergés, avec leurs variantes claire et sombre ;
   - **[Iconify](https://iconify.design)** : plus de 200 000 icônes libres en SVG, dans la couleur de ton choix.
 - **Depuis une adresse web** (⇧⌘O) : une adresse par ligne ; chacune est gardée comme source de l'icône.
+- **Favicons** (Fichier › Télécharger des favicons…, ou le bouton en forme de lien de l'en-tête) : indique un ou plusieurs sites, un par ligne (`github.com`, `https://www.apple.com`…). Glypho cherche l'icône de chaque site dans sa page d'accueil — le SVG d'abord, puis la plus grande taille — et garde le site comme source de l'icône.
+- **Barre de progression** : les imports, les téléchargements de favicons et les optimisations de taille affichent leur avancement et peuvent être **annulés** ; ce qui est déjà fait est conservé.
 - **Coller** (⌘V) des fichiers copiés dans le Finder, une image, du code SVG ou une adresse.
 - **Pas de doublons** : un fichier dont le contenu est déjà dans la bibliothèque n'est pas importé une deuxième fois, quel que soit son nom.
 - **Informations des SVG** : le titre, la description, l'auteur, la licence et la source écrits dans le fichier remplissent les champs vides ; le titre sert de nom à un fichier au nom passe-partout (`icon.svg`…).
-- **Doublons presque identiques** : après un import (ou avec le bouton de l'en-tête, ou Fichier › Rechercher les doublons), Glypho repère les icônes au même dessin — autre taille, autre nom, autre format — et propose de les **fusionner** : celle que tu gardes reçoit les tags, le favori et les informations des autres, qui vont à la Corbeille. « Pas des doublons » est retenu.
+- **Doublons presque identiques** : après un import (ou avec le bouton de l'en-tête, ou Fichier › Rechercher les doublons), Glypho repère les icônes au même dessin — autre taille ou autre format — et propose de les **fusionner** (deux icônes ne sont groupées que si elles se ressemblent vraiment, jamais « de proche en proche ») : celle que tu gardes reçoit les tags, le favori et les informations des autres, qui vont à la Corbeille. « Pas des doublons » est retenu.
 - Importer pendant qu'un tag est sélectionné donne directement ce tag aux nouvelles icônes.
 
 ### 🗂️ Ranger avec des tags
@@ -65,13 +67,14 @@ Glypho est une app [Tauri](https://tauri.app) (cœur en Rust, interface en React
 - **Glisse des icônes sur un tag** (ou sur Favoris) dans la barre latérale, ou passe par l'inspecteur et le menu du clic droit.
 - **Réorganise les tags** en les glissant dans la barre latérale, et glisse un tag sur un autre pour créer des **sous-catégories** (ou clic droit › Nouveau sous-tag). Un tag montre aussi les icônes de ses sous-tags.
 - Les sections **Tags** et **Formats** se replient, comme chaque tag qui a des sous-tags, et la barre latérale se masque (⌃⌘S).
-- **Renommer** une icône (↩ ou clic droit) renomme aussi son fichier : la bibliothèque reste propre dans le Finder.
+- **Renommer** une icône (↩ ou clic droit) : plusieurs icônes peuvent porter le même nom (« VS Code », « VS Code »…), car les fichiers eux-mêmes ont des noms aléatoires.
+- **Sélectionner au cadre** : clique et glisse sur le fond de la grille pour tracer un cadre de sélection (⇧ ou ⌘ pour l'ajouter à la sélection).
 - **Favoris**, **Ajoutées récemment** (7 jours), **Sans tag**, et une entrée par **format** (SVG, PNG, ICO, ICNS, autres images).
 - **Supprimer** met les fichiers à la **Corbeille** : tu peux toujours les récupérer depuis le Finder.
 
 ### 🔎 Recherche
 
-- Recherche instantanée (⌘F) dans le nom, le nom du fichier, les tags, l'auteur, la licence, la source, les notes, le format et les dimensions (`512x512`).
+- Recherche instantanée (⌘F) dans le nom, les tags, l'auteur, la licence, la source, les notes, le format et les dimensions (`512x512`).
 - Majuscules et accents sont ignorés ; plusieurs mots affinent les résultats.
 - Tri par date d'ajout, nom, format ou dimensions, croissant ou décroissant.
 
@@ -107,7 +110,11 @@ Tape une recherche, puis clique sur le **marque-page** de l'en-tête (ou Fichier
 
 ### 🏷️ Métadonnées
 
-Chaque icône garde son **auteur**, sa **licence** (avec des suggestions courantes : MIT, Apache-2.0, CC0, CC BY…), son adresse **source** (qui s'ouvre dans ton navigateur), sa **date de création** et des **notes** libres, ainsi que les informations du fichier : format, dimensions, tailles contenues, poids et date d'ajout. Tout est cherchable.
+Chaque icône garde son **auteur**, sa **licence** (avec des suggestions courantes : MIT, Apache-2.0, CC0, CC BY…), son adresse **source** (qui s'ouvre dans ton navigateur), sa **date de création** et des **notes** libres, ainsi que les informations du fichier : format, dimensions, tailles contenues, poids et date d'ajout. Tout est cherchable. Sélectionne plusieurs icônes pour modifier ces propriétés **en une fois** : un champ que tu modifies s'applique à toutes les icônes sélectionnées, les autres ne changent pas.
+
+### 🗜️ Optimiser la taille
+
+Certaines icônes pèsent plusieurs mégaoctets sans raison. **Fichier › Optimiser la taille…** (ou le bouton de l'en-tête, ou le clic droit) réduit les images trop grandes (512, 1024 ou 2048 px au plus), recompresse les PNG et nettoie les SVG (commentaires, métadonnées). Un fichier n'est remplacé que s'il devient au moins 5 % plus léger, et l'original va à la **Corbeille**. Sans sélection, toute la bibliothèque est optimisée. Les GIF, ICO et ICNS ne sont pas modifiés.
 
 ### 🔄 Conversion et export
 
@@ -145,15 +152,18 @@ Au premier lancement, Glypho demande le dossier qui contiendra ta bibliothèque.
 
 ```
 Mes icônes/
-├── Icons/              ← tes fichiers d'icônes, avec des noms lisibles
-│   ├── GitHub.svg
-│   ├── Home Assistant.png
+├── Icons/              ← tes fichiers d'icônes (noms aléatoires, comme 3f9c0a1b52d4.svg)
+│   ├── 3f9c0a1b52d4.svg
+│   ├── a81e07c4d9b6.png
 │   └── …
 └── .glypho/            ← les informations de Glypho (caché)
     ├── library.json
     ├── tags.json
     └── icons/<id>.json ← tags et métadonnées, un petit fichier par icône
 ```
+
+> [!NOTE]
+> Les fichiers ont des **noms aléatoires** pour que plusieurs icônes puissent porter le même nom. Le nom que tu vois dans Glypho est gardé dans le fichier d'informations de chaque icône. Les bibliothèques créées par une version précédente sont converties automatiquement à l'ouverture.
 
 > [!TIP]
 > **Mets la bibliothèque sur iCloud Drive** pour t'en servir sur plusieurs Mac. Chaque icône a son propre fichier d'informations : deux Mac qui modifient des icônes différentes ne touchent jamais le même fichier.
@@ -215,6 +225,16 @@ Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Recherche
 | ⌘-clic / ⇧-clic | Ajouter à la sélection / sélectionner une plage |
 
 ## 📝 Historique des versions
+
+### 0.2.0
+- Téléchargement des favicons d'un ou plusieurs sites (Fichier › Télécharger des favicons…, ou le nouveau bouton de l'en-tête).
+- Nouvelle fonction **Optimiser la taille** (menu, bouton de l'en-tête et clic droit) : réduit les images trop grandes, recompresse les PNG et nettoie les SVG ; les originaux vont à la Corbeille.
+- Barre de progression avec bouton Annuler pour les imports, les téléchargements de favicons et l'optimisation (importer un dossier de 250 icônes ne ressemble plus à un plantage).
+- Les fichiers de la bibliothèque ont maintenant des noms aléatoires : plusieurs icônes peuvent porter le même nom, et le nom du fichier n'apparaît plus dans l'inspecteur. Les bibliothèques existantes sont converties à l'ouverture.
+- Correction de la recherche de doublons, qui pouvait grouper des icônes sans rapport : empreinte plus fine et regroupement strict.
+- Correction du cadre blanc autour de certaines icônes : meilleure détection des icônes qui ont leur propre fond, et plaque grise neutre et discrète à la place du quasi-blanc.
+- Sélection des icônes en traçant un cadre sur la grille.
+- Modification de l'auteur, de la licence, de la source, de la date de création et des notes de plusieurs icônes à la fois.
 
 ### 0.1.0
 - Première version : bibliothèque dans le dossier de ton choix (iCloud Drive bienvenu), import par glisser-déposer de fichiers et de dossiers (SVG, PNG, ICO, ICNS, JPEG, GIF, WebP, BMP, TIFF) avec détection des doublons, tags multiples affichés comme des dossiers dans la barre latérale (réorganisables, avec sous-tags), statistiques de la collection, recherche instantanée, panneau de recherche rapide avec raccourci global et glisser vers Figma, Xcode ou le Finder (comme depuis la grille), collections intelligentes (recherches enregistrées), lecture des informations incluses dans les SVG, vectorisation optionnelle des images monochromes, aperçu sur fond damier / clair / sombre et Coup d'œil, métadonnées (auteur, licence, source, date, notes), export en SVG, PNG (16 à 1024 px), ICO et ICNS, français et anglais, apparence claire / sombre / automatique, mises à jour automatiques signées.

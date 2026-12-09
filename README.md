@@ -53,9 +53,11 @@ Glypho is a [Tauri](https://tauri.app) app (Rust core, React interface), availab
   - **[selfh.st/icons](https://selfh.st/icons/)** and **[Dashboard Icons](https://github.com/homarr-labs/dashboard-icons)**: logos of services and self-hosted software, with their light and dark variants;
   - **[Iconify](https://iconify.design)**: 200,000+ open-source SVG icons, in the color of your choice.
 - **From a web address** (⇧⌘O): one address per line; each one is kept as the icon's source.
+- **Favicons** (File › Download Favicons…, or the link button in the header): type one or several sites, one per line (`github.com`, `https://www.apple.com`…). Glypho finds each site's icon in its home page — SVG first, then the largest size — and keeps the site as the icon's source.
 - **Paste** (⌘V) files copied in the Finder, an image, SVG code or an address.
+- **Progress bar**: imports, favicon downloads and size optimizations show their progress and can be **cancelled**; what is already done is kept.
 - **Duplicates are skipped**: a file whose content is already in the library is not imported twice, whatever its name.
-- **Near-duplicates**: after an import (or with the toolbar button, or File › Find Duplicates), Glypho spots icons with the same drawing — another size, name or format — and offers to **merge** them: the one you keep receives the tags, favorite and information of the others, which go to the Trash. “Not duplicates” is remembered.
+- **Near-duplicates**: after an import (or with the toolbar button, or File › Find Duplicates), Glypho spots icons with the same drawing — another size or format — and offers to **merge** them (two icons are grouped only if they really look alike, never by chaining): the one you keep receives the tags, favorite and information of the others, which go to the Trash. “Not duplicates” is remembered.
 - **SVG information**: the title, description, author, license and source written in the file fill in the empty fields; the title also names a file with a generic name (`icon.svg`…).
 - Importing while a tag is selected gives the new icons that tag straight away.
 
@@ -65,13 +67,14 @@ Glypho is a [Tauri](https://tauri.app) app (Rust core, React interface), availab
 - **Drag icons onto a tag** (or onto Favorites) in the sidebar, or use the inspector and the right-click menu.
 - **Reorder tags** by dragging them in the sidebar, and drop a tag onto another to build **sub-categories** (or right-click › New Sub-tag). A tag also shows the icons of its sub-tags.
 - The **Tags** and **Formats** sections can be collapsed, as can any tag with sub-tags, and the sidebar can be hidden (⌃⌘S).
-- **Rename** an icon (↩ or right-click): its file is renamed too, so the library stays tidy in the Finder.
+- **Rename** an icon (↩ or right-click): several icons can share the same name (“VS Code”, “VS Code”…), since the files themselves have random names.
+- **Select with a frame**: click and drag on the background of the grid to draw a selection frame (⇧ or ⌘ to add to the selection).
 - **Favorites**, **Recently added** (7 days), **Untagged**, and one entry per **format** (SVG, PNG, ICO, ICNS, other images).
 - **Delete** moves the files to the **Trash**: you can always get them back from the Finder.
 
 ### 🔎 Search
 
-- Instant search (⌘F) in the name, file name, tags, author, license, source, notes, format and dimensions (`512x512`).
+- Instant search (⌘F) in the name, tags, author, license, source, notes, format and dimensions (`512x512`).
 - Case and accents are ignored; several words narrow the results down.
 - Sort by date added, name, format or dimensions, ascending or descending.
 
@@ -107,7 +110,11 @@ Type a search, then click the **bookmark** in the header (or File › Save Searc
 
 ### 🏷️ Metadata
 
-Each icon keeps its **author**, **license** (with common suggestions: MIT, Apache-2.0, CC0, CC BY…), **source** address (opens in your browser), **creation date** and free **notes**, along with the file information: format, dimensions, sizes contained, file size and date added. Everything is searchable.
+Each icon keeps its **author**, **license** (with common suggestions: MIT, Apache-2.0, CC0, CC BY…), **source** address (opens in your browser), **creation date** and free **notes**, along with the file information: format, dimensions, sizes contained, file size and date added. Everything is searchable. Select several icons to edit these properties **all at once** — a field you change applies to every selected icon, the others stay as they are.
+
+### 🗜️ Optimize size
+
+Some icons weigh several megabytes for no reason. **File › Optimize Size…** (or the button in the header, or right-click) shrinks oversized images (512, 1024 or 2048 px at most), recompresses PNGs and cleans up SVGs (comments, metadata). A file is replaced only if it becomes at least 5 % lighter, and the original goes to the **Trash**. With nothing selected, the whole library is optimized. GIF, ICO and ICNS files are left untouched.
 
 ### 🔄 Convert and export
 
@@ -145,15 +152,18 @@ When you first open Glypho, it asks for the folder that will hold your library. 
 
 ```
 My icons/
-├── Icons/              ← your icon files, with readable names
-│   ├── GitHub.svg
-│   ├── Home Assistant.png
+├── Icons/              ← your icon files (random names, like 3f9c0a1b52d4.svg)
+│   ├── 3f9c0a1b52d4.svg
+│   ├── a81e07c4d9b6.png
 │   └── …
 └── .glypho/            ← Glypho's information (hidden)
     ├── library.json
     ├── tags.json
     └── icons/<id>.json ← tags and metadata, one small file per icon
 ```
+
+> [!NOTE]
+> Files have **random names** so that several icons can share the same name. The name you see in Glypho is stored in each icon's information file. Libraries created by an earlier version are converted automatically when opened.
 
 > [!TIP]
 > **Put the library on iCloud Drive** to use it on several Macs. Each icon has its own information file, so two Macs editing different icons never touch the same file.
@@ -215,6 +225,16 @@ Glypho checks for a new version at launch (or Glypho menu › **Check for Update
 | ⌘-click / ⇧-click | Add to the selection / select a range |
 
 ## 📝 Changelog
+
+### 0.2.0
+- Download the favicons of one or several websites (File › Download Favicons…, or the new header button).
+- New **Optimize Size** function (menu, header button and right-click): shrinks oversized images, recompresses PNGs and cleans up SVGs; originals go to the Trash.
+- Progress bar with a Cancel button for imports, favicon downloads and optimization (importing a folder of 250 icons no longer looks like a crash).
+- Library files now have random names, so several icons can share the same name; the file name is no longer shown in the inspector. Existing libraries are converted when opened.
+- Fixed the near-duplicate search, which could group unrelated icons together: a finer fingerprint and strict grouping.
+- Fixed the white frame around some icons: better detection of icons that have their own background, and a discreet neutral gray plate instead of a near-white one.
+- Select icons by dragging a frame on the grid.
+- Edit author, license, source, creation date and notes of several icons at once.
 
 ### 0.1.0
 - First version: a library in a folder of your choice (iCloud Drive welcome), import by drag and drop of files and folders (SVG, PNG, ICO, ICNS, JPEG, GIF, WebP, BMP, TIFF) with duplicate detection, multiple tags shown as sidebar folders (reorderable, with sub-tags), collection statistics, instant search, quick search panel with a global shortcut and drag to Figma, Xcode or the Finder (from the grid too), smart collections (saved searches), reading of the information embedded in SVGs, optional vectorization of monochrome images, preview on checkerboard / light / dark backgrounds and Quick Look, metadata (author, license, source, date, notes), export to SVG, PNG (16 to 1024 px), ICO and ICNS, English and French, light / dark / automatic appearance, signed automatic updates.
