@@ -78,6 +78,9 @@
   /* Fond de contraste des vignettes : clair sous une icône sombre (mode sombre), et l'inverse */
   --plate-light: #ecebe7;
   --plate-dark: #3a3a37;
+  /* Plaques des vignettes : un gris neutre, assez contrasté pour un logo noir ou blanc sans faire un cadre blanc */
+  --plate-soft-light: #b4b3ae;
+  --plate-soft-dark: #55544f;
 
   /* Ombres : très douces */
   --shadow-card: 0 1px 2px light-dark(rgba(0, 0, 0, 0.04), rgba(0, 0, 0, 0.25));

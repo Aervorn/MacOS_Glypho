@@ -80,11 +80,11 @@
 }
 
 .thumb[data-tone="dark"] {
-  background: light-dark(transparent, var(--plate-light));
+  background: light-dark(transparent, var(--plate-soft-light));
 }
 
 .thumb[data-tone="light"] {
-  background: light-dark(var(--plate-dark), transparent);
+  background: light-dark(var(--plate-soft-dark), transparent);
 }
 
 .pixelated {

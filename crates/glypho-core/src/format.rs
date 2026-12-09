@@ -169,53 +169,99 @@ pub fn tone(bytes: &[u8], format: Format) -> Result<Tone> {
     Ok(tone_of(&render_square(bytes, format, 48)?))
 }
 
-/// Empreinte visuelle : 64 bits de dHash (sens des écarts de clarté entre pixels voisins, sur l'icône posée
-/// sur du blanc) puis 64 bits de silhouette (pixels opaques). Une même icône à une autre taille, dans un
-/// autre format ou légèrement retouchée garde presque la même empreinte.
+/// Préfixe de l'empreinte actuelle. Une fiche dont l'empreinte a un autre format (ancienne version de
+/// Glypho) est recalculée à l'ouverture de la bibliothèque, avec la clarté.
+pub const FINGERPRINT_VERSION: &str = "2:";
+
+/// Côté de la grille de couleurs de l'empreinte (cellules de 4 px sur un rendu de 48 px).
+pub const FINGERPRINT_GRID: u32 = 12;
+
+/// Empreinte visuelle, sur l'icône rendue en 48 px :
+/// - 256 bits de dHash (sens des écarts de clarté entre pixels voisins, icône posée sur du blanc) ;
+/// - 256 bits de silhouette (pixels opaques, grille de 16 × 16) ;
+/// - une grille de 12 × 12 cellules (opacité et couleur moyenne, un chiffre hexadécimal par canal).
+///
+/// Une même icône à une autre taille, dans un autre format ou légèrement retouchée garde presque la même
+/// empreinte ; deux icônes à fond identique (pastilles sombres, par exemple) mais au dessin différent se
+/// distinguent grâce à la grille de couleurs. Voir `duplicates`.
 pub fn fingerprint_of(img: &RgbaImage) -> String {
+    use std::fmt::Write;
     let gray = image::GrayImage::from_fn(img.width(), img.height(), |x, y| {
         let p = img.get_pixel(x, y);
         let a = p[3] as f32 / 255.0;
         let luma = 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32;
         image::Luma([(luma * a + 255.0 * (1.0 - a)).round() as u8])
     });
-    let small = imageops::resize(&gray, 9, 8, imageops::FilterType::Triangle);
-    let mut dhash: u64 = 0;
-    for y in 0..8 {
-        for x in 0..8 {
-            dhash = dhash << 1 | u64::from(small.get_pixel(x, y)[0] < small.get_pixel(x + 1, y)[0]);
+    let small = imageops::resize(&gray, 17, 16, imageops::FilterType::Triangle);
+    let mut shape = [0u64; 4];
+    for y in 0..16u32 {
+        for x in 0..16u32 {
+            let i = (y * 16 + x) as usize;
+            let bit = small.get_pixel(x, y)[0] < small.get_pixel(x + 1, y)[0];
+            shape[i / 64] |= u64::from(bit) << (63 - i % 64);
         }
     }
     let alpha = image::GrayImage::from_fn(img.width(), img.height(), |x, y| image::Luma([img.get_pixel(x, y)[3]]));
-    let small = imageops::resize(&alpha, 8, 8, imageops::FilterType::Triangle);
-    let mut mask: u64 = 0;
-    for p in small.pixels() {
-        mask = mask << 1 | u64::from(p[0] > 127);
+    let small = imageops::resize(&alpha, 16, 16, imageops::FilterType::Triangle);
+    let mut mask = [0u64; 4];
+    for (i, p) in small.pixels().enumerate() {
+        mask[i / 64] |= u64::from(p[0] > 127) << (63 - i % 64);
     }
-    format!("{dhash:016x}{mask:016x}")
+    let mut out = String::from(FINGERPRINT_VERSION);
+    for v in shape.iter().chain(mask.iter()) {
+        let _ = write!(out, "{v:016x}");
+    }
+    let (w, h) = img.dimensions();
+    let grid = FINGERPRINT_GRID;
+    for cy in 0..grid {
+        for cx in 0..grid {
+            let (x0, x1) = (cx * w / grid, ((cx + 1) * w / grid).max(cx * w / grid + 1).min(w));
+            let (y0, y1) = (cy * h / grid, ((cy + 1) * h / grid).max(cy * h / grid + 1).min(h));
+            let (mut alpha_sum, mut n, mut rs, mut gs, mut bs) = (0u32, 0u32, 0u32, 0u32, 0u32);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = img.get_pixel(x, y);
+                    alpha_sum += p[3] as u32;
+                    if p[3] >= 128 {
+                        n += 1;
+                        (rs, gs, bs) = (rs + p[0] as u32, gs + p[1] as u32, bs + p[2] as u32);
+                    }
+                }
+            }
+            let area = ((x1 - x0) * (y1 - y0)).max(1);
+            let opacity = ((alpha_sum as f32 / (255.0 * area as f32)) * 15.0).round() as u32;
+            let nibble = |sum: u32| if n == 0 { 0 } else { ((sum / n + 8) / 17).min(15) };
+            let _ = write!(out, "{:x}{:x}{:x}{:x}", opacity.min(15), nibble(rs), nibble(gs), nibble(bs));
+        }
+    }
+    out
 }
 
 fn tone_of(img: &RgbaImage) -> Tone {
-    let (mut visible, mut dark, mut light) = (0u32, 0u32, 0u32);
-    // Pixels qui se verraient encore sur un fond sombre, ou sur un fond clair
-    let (mut on_dark, mut on_light) = (0u32, 0u32);
-    // Rectangle occupé par le dessin
-    let (mut left, mut top, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
-    for (x, y_pos, p) in img.enumerate_pixels() {
-        // Les pixels presque transparents (ombres, anticrénelage) ne comptent pas
-        if p[3] < 128 {
-            continue;
-        }
-        visible += 1;
-        (left, top) = (left.min(x), top.min(y_pos));
-        (right, bottom) = (right.max(x), bottom.max(y_pos));
-        // Clarté perçue (L* de CIELAB, de 0 à 100) : un rouge vif n'est pas « sombre », un gris anthracite si
+    // Clarté perçue (L* de CIELAB, de 0 à 100) : un rouge vif n'est pas « sombre », un gris anthracite si
+    let lightness_of = |p: &image::Rgba<u8>| {
         let lin = |c: u8| {
             let c = c as f32 / 255.0;
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         };
         let y = 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
-        let lightness = if y > 0.008856 { 116.0 * y.cbrt() - 16.0 } else { 903.3 * y };
+        if y > 0.008856 { 116.0 * y.cbrt() - 16.0 } else { 903.3 * y }
+    };
+    let (mut dark, mut light) = (0u32, 0u32);
+    // Pixels qui se verraient encore sur un fond sombre, ou sur un fond clair
+    let (mut on_dark, mut on_light) = (0u32, 0u32);
+    // Rectangle occupé par le dessin
+    let (mut left, mut top, mut right, mut bottom) = (img.width(), img.height(), 0, 0);
+    let mut lightnesses = Vec::new();
+    for (x, y_pos, p) in img.enumerate_pixels() {
+        // Les pixels presque transparents (ombres, anticrénelage) ne comptent pas
+        if p[3] < 128 {
+            continue;
+        }
+        (left, top) = (left.min(x), top.min(y_pos));
+        (right, bottom) = (right.max(x), bottom.max(y_pos));
+        let lightness = lightness_of(p);
+        lightnesses.push(lightness);
         if lightness < 25.0 {
             dark += 1;
         } else if lightness > 92.0 {
@@ -224,16 +270,25 @@ fn tone_of(img: &RgbaImage) -> Tone {
         on_dark += u32::from(lightness > 45.0);
         on_light += u32::from(lightness < 75.0);
     }
+    let visible = lightnesses.len() as u32;
     if visible == 0 {
         return Tone { framed: Some(false), ..Tone::default() };
     }
     let share = |n: u32| n as f32 / visible as f32;
     // Un fond propre : une forme pleine (un disque remplit 78 % de son carré, une icône d'app 95 %) qui
-    // contient assez de pixels détachés de l'apparence où elle se confondrait. Un logo noir posé sur du
-    // transparent, même rond mais ajouré, n'en a pas.
+    // contient un dessin à l'intérieur. Un logo noir posé sur du transparent, même rond mais ajouré, n'en a pas.
     let solid = visible as f32 / ((right - left + 1) * (bottom - top + 1)) as f32 >= 0.74;
+    // Le dessin : des pixels détachés de l'apparence où la forme se confondrait (assez nombreux), ou, plus
+    // discret (un petit glyphe sur une pastille sombre), des pixels d'une autre clarté que celle du fond
+    // dominant de la forme. Une pastille noire unie n'a ni l'un ni l'autre : elle garde son fond de contraste.
     let readable = if dark >= light { share(on_dark) } else { share(on_light) } >= 0.08;
-    Tone { dark: share(dark), light: share(light), framed: Some(solid && readable) }
+    let mut bins = [0u32; 21];
+    for l in &lightnesses {
+        bins[((l / 5.0) as usize).min(20)] += 1;
+    }
+    let dominant = bins.iter().enumerate().max_by_key(|(_, n)| **n).map(|(i, _)| i as f32 * 5.0 + 2.5).unwrap_or(0.0);
+    let detail = lightnesses.iter().filter(|l| (**l - dominant).abs() > 15.0).count() as u32;
+    Tone { dark: share(dark), light: share(light), framed: Some(solid && (readable || share(detail) >= 0.015)) }
 }
 
 pub fn modified_ms(meta: &std::fs::Metadata) -> i64 {
@@ -414,6 +469,10 @@ pub(crate) mod tests {
         // Pastille sombre avec un dessin clair, icône blanche avec un dessin foncé : pas besoin de fond
         assert!(framed(r##"<circle cx="12" cy="12" r="12" fill="#111"/><rect x="7" y="7" width="10" height="10" fill="#fff"/>"##));
         assert!(framed(r##"<rect width="24" height="24" fill="#fff"/><rect x="6" y="6" width="12" height="12" fill="#d00"/>"##));
+        // Icône d'app sombre à angles arrondis avec un petit glyphe (le « cadre blanc » d'autrefois : elle recevait
+        // un fond de contraste clair alors qu'elle a déjà son propre fond)
+        assert!(framed(r##"<rect width="24" height="24" rx="5" fill="#1c1c1e"/><rect x="9" y="9" width="6" height="3" fill="#fff"/>"##));
+        assert!(framed(r##"<rect width="24" height="24" rx="5" fill="#1c1c1e"/><circle cx="12" cy="12" r="2" fill="#2563eb"/>"##));
         // Disque noir uni, ou trait noir sur transparent : le fond de contraste reste utile
         assert!(!framed(r##"<circle cx="12" cy="12" r="12" fill="#000"/>"##));
         assert!(!framed(r##"<path d="M2 2h20v3H2zM2 10h20v3H2z" fill="#000"/><circle cx="12" cy="20" r="3" fill="#0af"/>"##));

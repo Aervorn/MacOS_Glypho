@@ -68,7 +68,7 @@ export default function DuplicatesDialog(p: Props) {
                   const icon = p.icons.get(id)!;
                   const kept = id === group.keep;
                   return (
-                    <button key={id} type="button" className={kept ? styles.cardKept : styles.card} onClick={() => choose(index, id)} aria-pressed={kept} title={icon.file}>
+                    <button key={id} type="button" className={kept ? styles.cardKept : styles.card} onClick={() => choose(index, id)} aria-pressed={kept} title={icon.name}>
                       <span className={`${styles.thumb} checker`} data-tone={p.contrast ? toneOf(icon) : undefined}>
                         <img src={icon.info.format === "svg" ? iconUrl(icon) : iconUrl(icon, 128)} alt="" draggable={false} className={pixelated(icon, 56) ? styles.pixelated : undefined} />
                       </span>
