@@ -49,7 +49,9 @@
     "searchOnline": "Rechercher en ligne (⌥⌘O)",
     "sidebar": "Afficher ou masquer la barre latérale (⌃⌘S)",
     "duplicates": "Rechercher les doublons",
-    "saveSearch": "Enregistrer la recherche en collection intelligente"
+    "saveSearch": "Enregistrer la recherche en collection intelligente",
+    "favicons": "Télécharger des favicons…",
+    "optimize": "Optimiser la taille…"
   },
   "grid": {
     "label": "Icônes",
@@ -90,7 +92,8 @@
     "newSubtag": "Nouveau sous-tag…",
     "tagToRoot": "Remettre au premier niveau",
     "editSearch": "Modifier…",
-    "deleteSearch": "Supprimer la collection"
+    "deleteSearch": "Supprimer la collection",
+    "optimize": "Optimiser la taille…"
   },
   "inspector": {
     "none": "Sélectionne une icône pour voir son aperçu et ses informations.",
@@ -109,7 +112,6 @@
     "dimensions": "Dimensions",
     "sizes": "Tailles contenues",
     "fileSize": "Taille du fichier",
-    "fileName": "Nom du fichier",
     "imported": "Ajoutée le",
     "metadata": "Informations",
     "author": "Auteur",
@@ -120,7 +122,10 @@
     "openSource": "Ouvrir dans le navigateur",
     "created": "Créée le",
     "notes": "Notes",
-    "placeholderNotes": "Où elle sert, mention d'attribution…"
+    "placeholderNotes": "Où elle sert, mention d'attribution…",
+    "mixed": "Valeurs différentes",
+    "massHint_one": "Un champ modifié s'applique à l'icône sélectionnée.",
+    "massHint_other": "Un champ modifié s'applique aux {{count}} icônes sélectionnées ; les autres ne changent pas."
   },
   "preview": {
     "previous": "Icône précédente",
@@ -135,7 +140,8 @@
     "duplicates_one": "{{count}} fichier était déjà dans la bibliothèque.",
     "duplicates_other": "{{count}} fichiers étaient déjà dans la bibliothèque.",
     "failedList": "Non importés :",
-    "pastedName": "Icône collée"
+    "pastedName": "Icône collée",
+    "cancelled": "Import arrêté avant la fin."
   },
   "export": {
     "title": "Exporter",
@@ -324,7 +330,10 @@
     "httpStatus": "erreur {{status}} du site",
     "unreadable": "format inconnu ou illisible",
     "tagCycle": "Un tag ne peut pas être rangé dans lui-même ou dans l’un de ses sous-tags.",
-    "searchNotFound": "Cette collection n’existe plus."
+    "searchNotFound": "Cette collection n’existe plus.",
+    "noFavicon": "Aucun favicon trouvé sur ce site.",
+    "badImage": "Le fichier trouvé n'est pas une image lisible.",
+    "noSite": "Aucun site valide."
   },
   "urlImport": {
     "title": "Importer depuis une adresse",
@@ -456,5 +465,43 @@
     "licenses": "Licences",
     "largest": "Fichiers les plus lourds",
     "show": "Afficher dans la grille"
+  },
+  "progress": {
+    "import": {
+      "download": "Téléchargement…",
+      "import": "Import des icônes…"
+    },
+    "favicons": {
+      "download": "Téléchargement des favicons…",
+      "import": "Import des favicons…"
+    },
+    "optimize": {
+      "download": "Préparation…",
+      "import": "Optimisation des icônes…"
+    },
+    "cancelling": "Arrêt en cours…"
+  },
+  "favicons": {
+    "title": "Télécharger des favicons",
+    "help": "Un site par ligne : un nom de domaine (github.com) ou une adresse. Glypho cherche l'icône dans la page d'accueil de chaque site.",
+    "placeholder": "github.com\nhttps://www.apple.com",
+    "download_one": "Télécharger {{count}} favicon",
+    "download_other": "Télécharger {{count}} favicons"
+  },
+  "optimize": {
+    "title": "Optimiser la taille",
+    "help": "Réduit les images trop grandes, compacte les PNG et nettoie les SVG pour la sélection.",
+    "helpAll": "Aucune icône n'est sélectionnée : toute la bibliothèque sera optimisée.",
+    "maxSide": "Plus grand côté :",
+    "summary_one": "{{count}} icône concernée ({{size}}), dont {{big}} au-dessus de cette taille.",
+    "summary_other": "{{count}} icônes concernées ({{size}}), dont {{big}} au-dessus de cette taille.",
+    "trash": "Les fichiers d'origine sont mis à la Corbeille. Les GIF, ICO et ICNS ne sont pas modifiés.",
+    "run": "Optimiser",
+    "nothing": "La bibliothèque est vide.",
+    "done_one": "{{count}} icône allégée ({{size}} gagnés).",
+    "done_other": "{{count}} icônes allégées ({{size}} gagnés).",
+    "nothingGained": "Rien à alléger : les fichiers sont déjà légers.",
+    "cancelled": "Arrêté avant la fin.",
+    "failedList": "Non optimisées :"
   }
 }

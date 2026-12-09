@@ -19,6 +19,8 @@ interface Props {
   onPreviewBg: (bg: PreviewBg) => void;
   onRename: (icon: Icon, name: string) => void;
   onMeta: (icon: Icon, patch: MetaPatch) => void;
+  /** Mêmes propriétés pour toute la sélection */
+  onMetaMany: (ids: string[], patch: MetaPatch) => void;
   onSetTag: (ids: string[], tag: string, on: boolean) => void;
   onNewTagFor: (ids: string[]) => void;
   onExport: (ids: string[]) => void;
@@ -225,8 +227,6 @@ function Single(p: Props & { icon: Icon }) {
           )}
           <dt>{t("inspector.fileSize")}</dt>
           <dd>{formatBytes(info.bytes, i18n.language)}</dd>
-          <dt>{t("inspector.fileName")}</dt>
-          <dd className={styles.selectable}>{icon.file}</dd>
           <dt>{t("inspector.imported")}</dt>
           <dd>{imported}</dd>
         </dl>
@@ -282,6 +282,38 @@ function Single(p: Props & { icon: Icon }) {
   );
 }
 
+/** Valeur commune d'un champ à toutes les icônes ; `""` et `mixed` si elles diffèrent. */
+function common(icons: Icon[], pick: (icon: Icon) => string): { value: string; mixed: boolean } {
+  const first = pick(icons[0]);
+  const mixed = icons.some((i) => pick(i) !== first);
+  return { value: mixed ? "" : first, mixed };
+}
+
+/** Éditeur de masse : un champ modifié est appliqué à toutes les icônes sélectionnées, les autres ne bougent pas. */
+function MassFields({ icons, onApply }: { icons: Icon[]; onApply: (patch: MetaPatch) => void }) {
+  const { t } = useTranslation();
+  const field = (key: "author" | "license" | "source" | "created" | "notes", label: string, extra: { placeholder?: string; type?: string; multiline?: boolean; list?: string } = {}) => {
+    const { value, mixed } = common(icons, (i) => i[key]);
+    return <Field label={label} value={value} placeholder={mixed ? t("inspector.mixed") : extra.placeholder} type={extra.type} multiline={extra.multiline} list={extra.list} onCommit={(v) => onApply({ [key]: v })} />;
+  };
+  return (
+    <section>
+      <h3 className={styles.heading}>{t("inspector.metadata")}</h3>
+      <p className={styles.hint}>{t("inspector.massHint", { count: icons.length })}</p>
+      {field("author", t("inspector.author"), { placeholder: t("inspector.placeholderAuthor") })}
+      {field("license", t("inspector.license"), { placeholder: t("inspector.placeholderLicense"), list: "glypho-licenses" })}
+      <datalist id="glypho-licenses">
+        {LICENSES.map((l) => (
+          <option key={l} value={l} />
+        ))}
+      </datalist>
+      {field("source", t("inspector.source"), { placeholder: "https://…" })}
+      {field("created", t("inspector.created"), { type: "date" })}
+      {field("notes", t("inspector.notes"), { placeholder: t("inspector.placeholderNotes"), multiline: true })}
+    </section>
+  );
+}
+
 function Multiple(p: Props) {
   const { t } = useTranslation();
   const ids = p.icons.map((i) => i.id);
@@ -297,6 +329,8 @@ function Multiple(p: Props) {
         <h3 className={styles.heading}>{t("inspector.tags")}</h3>
         <TagChips ids={ids} icons={p.icons} tags={p.tags} iconById={p.iconById} onSetTag={p.onSetTag} onNewTagFor={p.onNewTagFor} />
       </section>
+      {/* La clé remet les champs à zéro quand la sélection change */}
+      <MassFields key={ids.join(",")} icons={p.icons} onApply={(patch) => p.onMetaMany(ids, patch)} />
       <div className={styles.actions}>
         <button onClick={() => p.onExport(ids)}>
           <Download size={15} />

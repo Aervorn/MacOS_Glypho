@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, CopyCheck, Download, Globe, Moon, PanelLeft, PanelRight, Plus, Sun } from "lucide-react";
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, BookmarkPlus, CopyCheck, Download, Globe, Link2, Minimize2, Moon, PanelLeft, PanelRight, Plus, Sun } from "lucide-react";
 import type { SortKey } from "../api";
 import type { Appearance } from "../theme";
 import Select from "./Select";
@@ -23,6 +23,8 @@ interface Props {
   onAppearance: (appearance: Appearance) => void;
   onImport: () => void;
   onSearchOnline: () => void;
+  onFavicons: () => void;
+  onOptimize: () => void;
   onExport: () => void;
   /** Barre latérale affichée ; masquée, l'en-tête laisse la place aux boutons de la fenêtre */
   sidebarShown: boolean;
@@ -94,11 +96,17 @@ export default function Toolbar(p: Props) {
       <button className={`icon-button ${styles.headerIcon}`} onClick={p.onFindDuplicates} title={t("toolbar.duplicates")} aria-label={t("toolbar.duplicates")}>
         <CopyCheck size={16} strokeWidth={1.75} />
       </button>
+      <button className={`icon-button ${styles.headerIcon}`} onClick={p.onOptimize} title={t("toolbar.optimize")} aria-label={t("toolbar.optimize")}>
+        <Minimize2 size={16} strokeWidth={1.75} />
+      </button>
       <button className={`icon-button ${styles.headerIcon}`} onClick={p.onExport} disabled={!p.canExport} title={t("toolbar.export")} aria-label={t("toolbar.export")}>
         <Download size={16} strokeWidth={1.75} />
       </button>
       <button className={`icon-button ${styles.headerIcon}`} onClick={p.onSearchOnline} title={t("toolbar.searchOnline")} aria-label={t("toolbar.searchOnline")}>
         <Globe size={16} strokeWidth={1.75} />
+      </button>
+      <button className={`icon-button ${styles.headerIcon}`} onClick={p.onFavicons} title={t("toolbar.favicons")} aria-label={t("toolbar.favicons")}>
+        <Link2 size={16} strokeWidth={1.75} />
       </button>
       {/* Seul bouton avec texte, comme « Nouvelle note » dans Nuvora */}
       <button className={styles.headerButton} onClick={p.onImport} title={t("toolbar.import")}>

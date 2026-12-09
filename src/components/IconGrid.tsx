@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Star } from "lucide-react";
 import { iconUrl, type Icon } from "../api";
@@ -16,6 +16,8 @@ interface Props {
   onOpen: (icon: Icon) => void;
   onContextMenu: (icon: Icon, x: number, y: number) => void;
   onBackgroundClick: () => void;
+  /** Sélection au cadre : identifiants des icônes touchées (en plus de la sélection de départ avec ⇧ ou ⌘) */
+  onMarquee: (ids: string[]) => void;
 }
 
 /** Image de la vignette : un SVG est affiché tel quel (net à toutes les tailles), le reste en PNG
@@ -87,8 +89,66 @@ const Tile = memo(function Tile({
   );
 });
 
-export default function IconGrid({ icons, selection, thumbSize, contrast, emptyText, emptyHelp, onPointerDownIcon, onOpen, onContextMenu, onBackgroundClick }: Props) {
+export default function IconGrid({ icons, selection, thumbSize, contrast, emptyText, emptyHelp, onPointerDownIcon, onOpen, onContextMenu, onBackgroundClick, onMarquee }: Props) {
   const { t } = useTranslation();
+  const scroll = useRef<HTMLDivElement>(null);
+  /** Cadre tracé, en coordonnées du contenu (il suit donc le défilement) */
+  const [box, setBox] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  /** Cliquer-glisser sur le fond de la grille trace un cadre : les icônes qu'il touche sont sélectionnées. */
+  const startMarquee = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (e.button !== 0 || !(target === e.currentTarget || target.dataset.grid !== undefined)) return;
+    const el = scroll.current;
+    if (!el) return;
+    const additive = e.shiftKey || e.metaKey;
+    const base = additive ? [...selection] : [];
+    const origin = el.getBoundingClientRect();
+    // Position dans le contenu, défilement compris
+    const toContent = (clientX: number, clientY: number) => ({ x: clientX - origin.left + el.scrollLeft, y: clientY - origin.top + el.scrollTop });
+    const start = toContent(e.clientX, e.clientY);
+    let active = false;
+    let last = { x: e.clientX, y: e.clientY };
+
+    const update = () => {
+      const now = toContent(last.x, last.y);
+      const x = Math.min(start.x, now.x);
+      const y = Math.min(start.y, now.y);
+      const w = Math.abs(now.x - start.x);
+      const h = Math.abs(now.y - start.y);
+      setBox({ x, y, w, h });
+      const hits: string[] = [];
+      el.querySelectorAll<HTMLElement>("[data-icon-id]").forEach((tile) => {
+        const r = tile.getBoundingClientRect();
+        const left = r.left - origin.left + el.scrollLeft;
+        const top = r.top - origin.top + el.scrollTop;
+        if (left < x + w && left + r.width > x && top < y + h && top + r.height > y) hits.push(tile.dataset.iconId!);
+      });
+      onMarquee([...new Set([...base, ...hits])]);
+    };
+
+    const onMove = (m: PointerEvent) => {
+      last = { x: m.clientX, y: m.clientY };
+      if (!active && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 4) return;
+      active = true;
+      // Près du bord haut ou bas, la grille défile pour atteindre les icônes plus loin
+      if (m.clientY < origin.top + 24) el.scrollTop -= 16;
+      else if (m.clientY > origin.bottom - 24) el.scrollTop += 16;
+      update();
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      setBox(null);
+      // Un simple clic sur le fond désélectionne (sauf avec ⇧ ou ⌘)
+      if (!active && !additive) onBackgroundClick();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+
   if (icons.length === 0) {
     return (
       <div className={styles.empty} onMouseDown={onBackgroundClick}>
@@ -99,10 +159,9 @@ export default function IconGrid({ icons, selection, thumbSize, contrast, emptyT
   }
   return (
     <div
+      ref={scroll}
       className={styles.scroll}
-      onPointerDown={(e) => {
-        if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.grid !== undefined) onBackgroundClick();
-      }}
+      onPointerDown={startMarquee}
       role="listbox"
       aria-multiselectable
       aria-label={t("grid.label")}
@@ -121,6 +180,7 @@ export default function IconGrid({ icons, selection, thumbSize, contrast, emptyT
           />
         ))}
       </div>
+      {box && <div className={styles.marquee} style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
     </div>
   );
 }

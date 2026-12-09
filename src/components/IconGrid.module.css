@@ -1,7 +1,20 @@
 .scroll {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  /* Tracer un cadre ne doit pas sélectionner du texte */
+  user-select: none;
+}
+
+/* Cadre de sélection */
+.marquee {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--accent-soft);
+  pointer-events: none;
 }
 
 .grid {
@@ -48,11 +61,11 @@
 }
 
 .thumb[data-tone="dark"] {
-  background: light-dark(transparent, var(--plate-light));
+  background: light-dark(transparent, var(--plate-soft-light));
 }
 
 .thumb[data-tone="light"] {
-  background: light-dark(var(--plate-dark), transparent);
+  background: light-dark(var(--plate-soft-dark), transparent);
 }
 
 .thumb img {

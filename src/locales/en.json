@@ -49,7 +49,9 @@
     "searchOnline": "Search online (⌥⌘O)",
     "sidebar": "Show or hide sidebar (⌃⌘S)",
     "duplicates": "Find duplicates",
-    "saveSearch": "Save search as a smart collection"
+    "saveSearch": "Save search as a smart collection",
+    "favicons": "Download Favicons…",
+    "optimize": "Optimize Size…"
   },
   "grid": {
     "label": "Icons",
@@ -90,7 +92,8 @@
     "newSubtag": "New Sub-tag…",
     "tagToRoot": "Move to Top Level",
     "editSearch": "Edit…",
-    "deleteSearch": "Delete collection"
+    "deleteSearch": "Delete collection",
+    "optimize": "Optimize Size…"
   },
   "inspector": {
     "none": "Select an icon to see its preview and information.",
@@ -109,7 +112,6 @@
     "dimensions": "Dimensions",
     "sizes": "Sizes inside",
     "fileSize": "File size",
-    "fileName": "File name",
     "imported": "Added",
     "metadata": "Information",
     "author": "Author",
@@ -120,7 +122,10 @@
     "openSource": "Open in the browser",
     "created": "Created on",
     "notes": "Notes",
-    "placeholderNotes": "Where it's used, attribution to include…"
+    "placeholderNotes": "Where it's used, attribution to include…",
+    "mixed": "Different values",
+    "massHint_one": "A field you change applies to the selected icon.",
+    "massHint_other": "A field you change applies to all {{count}} selected icons; the others stay as they are."
   },
   "preview": {
     "previous": "Previous icon",
@@ -135,7 +140,8 @@
     "duplicates_one": "{{count}} file was already in the library.",
     "duplicates_other": "{{count}} files were already in the library.",
     "failedList": "Not imported:",
-    "pastedName": "Pasted icon"
+    "pastedName": "Pasted icon",
+    "cancelled": "Import stopped before the end."
   },
   "export": {
     "title": "Export",
@@ -324,7 +330,10 @@
     "httpStatus": "error {{status}} from the site",
     "unreadable": "unknown or unreadable format",
     "tagCycle": "A tag cannot be moved into itself or one of its sub-tags.",
-    "searchNotFound": "This collection no longer exists."
+    "searchNotFound": "This collection no longer exists.",
+    "noFavicon": "No favicon found on this site.",
+    "badImage": "The file found is not a readable image.",
+    "noSite": "No valid site."
   },
   "urlImport": {
     "title": "Import from URL",
@@ -456,5 +465,43 @@
     "licenses": "Licenses",
     "largest": "Largest files",
     "show": "Show in the grid"
+  },
+  "progress": {
+    "import": {
+      "download": "Downloading…",
+      "import": "Importing icons…"
+    },
+    "favicons": {
+      "download": "Downloading favicons…",
+      "import": "Importing favicons…"
+    },
+    "optimize": {
+      "download": "Preparing…",
+      "import": "Optimizing icons…"
+    },
+    "cancelling": "Stopping…"
+  },
+  "favicons": {
+    "title": "Download Favicons",
+    "help": "One site per line: a domain name (github.com) or an address. Glypho looks for the icon in each site's home page.",
+    "placeholder": "github.com\nhttps://www.apple.com",
+    "download_one": "Download {{count}} favicon",
+    "download_other": "Download {{count}} favicons"
+  },
+  "optimize": {
+    "title": "Optimize Size",
+    "help": "Shrinks oversized images, compacts PNGs and cleans up SVGs for the selection.",
+    "helpAll": "No icon is selected: the whole library will be optimized.",
+    "maxSide": "Longest side:",
+    "summary_one": "{{count}} icon concerned ({{size}}), {{big}} above this size.",
+    "summary_other": "{{count}} icons concerned ({{size}}), {{big}} above this size.",
+    "trash": "The original files are moved to the Trash. GIF, ICO and ICNS files are left untouched.",
+    "run": "Optimize",
+    "nothing": "The library is empty.",
+    "done_one": "{{count}} icon slimmed down ({{size}} saved).",
+    "done_other": "{{count}} icons slimmed down ({{size}} saved).",
+    "nothingGained": "Nothing to slim down: the files are already light.",
+    "cancelled": "Stopped before the end.",
+    "failedList": "Not optimized:"
   }
 }

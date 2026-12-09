@@ -127,8 +127,11 @@
   overflow-wrap: anywhere;
 }
 
-.selectable {
-  user-select: text;
+.hint {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: var(--text-s);
+  line-height: 1.4;
 }
 
 .chips {

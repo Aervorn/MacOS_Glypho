@@ -3,9 +3,9 @@ import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
-import { api, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
-import { countViews, sameView, searchView, visibleIcons, type View } from "./library";
+import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Minimize2, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
+import { api, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
+import { countViews, formatBytes, sameView, searchView, visibleIcons, type View } from "./library";
 import { applyTheme, migrateTheme } from "./theme";
 import { initialLangChoice, setLang, type LangChoice } from "./i18n";
 import { tagRows, tagScope, type TagDrop } from "./tags";
@@ -17,6 +17,9 @@ import Inspector from "./components/Inspector";
 import Welcome from "./components/Welcome";
 import ContextMenu, { type MenuItem } from "./components/ContextMenu";
 import { ConfirmDialog, InfoDialog, PromptDialog, SearchDialog, TagDialog } from "./components/Dialogs";
+import OptimizeDialog from "./components/OptimizeDialog";
+import FaviconDialog from "./components/FaviconDialog";
+import ProgressOverlay from "./components/ProgressOverlay";
 import OnlineDialog, { type OnlineSource } from "./components/OnlineDialog";
 import DuplicatesDialog from "./components/DuplicatesDialog";
 import PackDialog, { DEFAULT_PACK, type PackChoices } from "./components/PackDialog";
@@ -41,6 +44,8 @@ type Prompt =
   | { kind: "deleteSearch"; search: SavedSearch }
   | { kind: "info"; title: string; message: string }
   | { kind: "online"; source: OnlineSource }
+  | { kind: "favicons" }
+  | { kind: "optimize"; ids: string[]; everything: boolean }
   | { kind: "duplicates"; groups: DuplicateGroup[]; afterImport: boolean }
   | { kind: "pack"; ids: string[]; name: string };
 
@@ -54,7 +59,7 @@ const isTyping = () => {
 };
 
 export default function App() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [ready, setReady] = useState(false);
@@ -79,6 +84,9 @@ export default function App() {
   const [preview, setPreview] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  /** Tâche longue en cours (import, favicons, optimisation) : barre de progression plein écran */
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [cancelling, setCancelling] = useState(false);
   const [drag, setDrag] = useState<Drag | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
@@ -237,6 +245,7 @@ export default function App() {
     const lines = [
       report.added.length ? t("import.done", { count: report.added.length }) : t("import.none"),
       report.duplicates.length ? t("import.duplicates", { count: report.duplicates.length }) : "",
+      report.cancelled ? t("import.cancelled") : "",
     ].filter(Boolean);
     if (report.failed.length) {
       lines.push("", t("import.failedList"), ...report.failed.map(([name, code]) => `• ${name} — ${failureText(code)}`));
@@ -253,18 +262,35 @@ export default function App() {
   const failureText = (code: string) => {
     if (code.startsWith("httpStatus:")) return t("errors.httpStatus", { status: code.slice(11) });
     // Codes propres au téléchargement ; le reste (format inconnu, image abîmée…) a la même explication
-    return ["network", "webPage", "tooLarge"].includes(code) ? t(`errors.${code}`) : t("errors.unreadable");
+    return ["network", "webPage", "tooLarge", "noFavicon", "badImage"].includes(code) ? t(`errors.${code}`) : t("errors.unreadable");
+  };
+
+  /** Suit une tâche longue : la barre de progression s'affiche tout de suite, et disparaît à la fin (réussie ou non). */
+  const tracked = async <T,>(task: Progress["task"], work: Promise<T>): Promise<T> => {
+    setCancelling(false);
+    setProgress({ task, phase: "download", done: 0, total: 0, name: "" });
+    try {
+      return await work;
+    } finally {
+      setProgress(null);
+      setCancelling(false);
+    }
+  };
+
+  const cancelTask = () => {
+    setCancelling(true);
+    void api.cancelTask().catch(() => undefined);
   };
 
   const importPaths = async (paths: string[]) => {
     if (!snapshot || paths.length === 0) return;
-    const result = await run(api.importIcons(paths, importTags()));
+    const result = await run(tracked("import", api.importIcons(paths, importTags())));
     if (result) showImport(result);
   };
 
   /** Import depuis la fenêtre « Rechercher en ligne » : `true` si elle peut se fermer */
   const importFrom = async (work: Promise<ImportResult>) => {
-    const result = await run(work);
+    const result = await run(tracked("import", work));
     if (!result) return false;
     setPrompt(null);
     showImport(result);
@@ -371,7 +397,7 @@ export default function App() {
     if (!snapshot || dialogOpen) return;
     if (command === "paste") {
       try {
-        showImport(await api.pasteIcons(importTags(), t("import.pastedName")));
+        showImport(await tracked("import", api.pasteIcons(importTags(), t("import.pastedName"))));
       } catch (e) {
         if (isCmdError(e) && e.code === "emptyClipboard") notify(t("errors.emptyClipboard"));
         else setPrompt({ kind: "info", title: t("errors.title"), message: errorText(e) });
@@ -423,6 +449,12 @@ export default function App() {
   const setMeta = async (icon: Icon, patch: MetaPatch) => {
     const updated = await run(api.updateMeta(icon.id, patch));
     if (updated) replaceIcon(updated);
+  };
+
+  /** Éditeur de masse : mêmes propriétés pour plusieurs icônes */
+  const setMetaMany = async (ids: string[], patch: MetaPatch) => {
+    const s = await run(api.updateMetaMany(ids, patch));
+    if (s) setSnapshot(s);
   };
 
   const rename = async (icon: Icon, name: string) => {
@@ -556,6 +588,32 @@ export default function App() {
   }, [drag?.icon.id, drag?.startX, drag?.startY, drag?.active]);
 
   // --- Menus contextuels ---
+  /** Optimisation de la taille : la sélection, sinon toute la bibliothèque */
+  const openOptimize = (ids?: string[]) => {
+    const chosen = ids ?? (selected.length ? selected.map((i) => i.id) : icons.map((i) => i.id));
+    if (chosen.length === 0) {
+      notify(t("optimize.nothing"));
+      return;
+    }
+    setPrompt({ kind: "optimize", ids: chosen, everything: !ids && selected.length === 0 });
+  };
+
+  const optimize = async (ids: string[], maxSide: number) => {
+    setPrompt(null);
+    const result = await run(tracked("optimize", api.optimize(ids, maxSide)));
+    if (!result) return;
+    const { report, snapshot: s } = result;
+    setSnapshot(s);
+    const lines = [
+      report.optimized.length ? t("optimize.done", { count: report.optimized.length, size: formatBytes(report.saved, i18n.language) }) : t("optimize.nothingGained"),
+      report.cancelled ? t("optimize.cancelled") : "",
+    ].filter(Boolean);
+    if (report.failed.length) {
+      lines.push("", t("optimize.failedList"), ...report.failed.map(([name, code]) => `• ${name} — ${failureText(code)}`));
+      setPrompt({ kind: "info", title: t("optimize.title"), message: lines.join("\n") });
+    } else notify(lines.join(" "));
+  };
+
   const iconMenu = (icon: Icon, x: number, y: number) => {
     if (!selection.has(icon.id)) {
       setSelection(new Set([icon.id]));
@@ -589,6 +647,7 @@ export default function App() {
       "separator",
       { label: single ? t("menu.export") : t("menu.exportCount", { count: ids.length }), icon: <Download size={16} />, onClick: () => setExportIds(ids) },
       { label: t("menu.exportPack"), icon: <Package size={16} />, onClick: () => openPack(ids) },
+      { label: t("menu.optimize"), icon: <Minimize2 size={16} />, onClick: () => openOptimize(ids) },
       ...(single && icon.info.format === "svg" ? ([{ label: t("menu.copySvg"), icon: <Copy size={16} />, onClick: () => void copySvg(icon) }] as MenuItem[]) : []),
       ...(single ? ([{ label: t("menu.reveal"), icon: <FolderSearch size={16} />, onClick: () => void run(api.reveal(icon.id)) }] as MenuItem[]) : []),
       "separator",
@@ -645,7 +704,7 @@ export default function App() {
     document.querySelector(`[data-icon-id="${CSS.escape(icon.id)}"]`)?.scrollIntoView({ block: "nearest" });
   };
 
-  const dialogOpen = !!(menu || prompt || exportIds || screen || showAbout || update || preview);
+  const dialogOpen = !!(progress || menu || prompt || exportIds || screen || showAbout || update || preview);
 
   const handleMenu = (id: string) => {
     switch (id) {
@@ -669,6 +728,12 @@ export default function App() {
         break;
       case "import_url":
         if (snapshot) setPrompt({ kind: "online", source: "url" });
+        break;
+      case "optimize":
+        if (snapshot) openOptimize();
+        break;
+      case "favicons":
+        if (snapshot) setPrompt({ kind: "favicons" });
         break;
       case "search_online":
         if (snapshot) setPrompt({ kind: "online", source: prefs.onlineSource === "url" ? "selfhst" : prefs.onlineSource });
@@ -752,6 +817,7 @@ export default function App() {
       const window = getCurrentWebviewWindow();
       stop = [
         window.listen<string>("menu", (e) => menuRef.current(e.payload)),
+        window.listen<Progress>("progress", (e) => setProgress(e.payload)),
         window.listen<Snapshot>("library-changed", (e) => setSnapshot(e.payload)),
         window.listen<string>("quick-reveal", (e) => revealRef.current(e.payload)),
         window.listen<[number, number] | null>("icons-drag-ended", (e) => dragEnded.current(e.payload)),
@@ -932,6 +998,8 @@ export default function App() {
                   onImport={() => void importDialog()}
                   onSearchOnline={() => setPrompt({ kind: "online", source: prefs.onlineSource })}
                   onExport={() => setExportIds(selected.map((i) => i.id))}
+                  onFavicons={() => setPrompt({ kind: "favicons" })}
+                  onOptimize={() => openOptimize()}
                 />
               <div className={styles.body} style={{ gridTemplateColumns: prefs.showInspector ? "minmax(0, 1fr) var(--inspector-width)" : "minmax(0, 1fr)" }}>
                 <main className={styles.main}>
@@ -946,6 +1014,7 @@ export default function App() {
                   onOpen={(icon) => setPreview(icon.id)}
                   onContextMenu={iconMenu}
                   onBackgroundClick={() => setSelection(new Set())}
+                  onMarquee={(ids) => setSelection(new Set(ids))}
                 />
                 </main>
           {prefs.showInspector && (
@@ -956,6 +1025,7 @@ export default function App() {
               onPreviewBg={(previewBg) => updatePrefs({ previewBg })}
               onRename={(icon, name) => void rename(icon, name)}
               onMeta={(icon, patch) => void setMeta(icon, patch)}
+              onMetaMany={(ids, patch) => void setMetaMany(ids, patch)}
               onSetTag={(ids, tag, on) => void setTag(ids, tag, on)}
               iconById={byId}
               contrast={prefs.thumbContrast}
@@ -1097,6 +1167,24 @@ export default function App() {
           onImport={(picks) => importFrom(api.importOnline(picks, importTags()))}
           onImportUrls={(urls) => importFrom(api.importUrls(urls, importTags()))}
           onOpenUrl={(url) => void run(api.openUrl(url))}
+          onClose={() => setPrompt(null)}
+        />
+      )}
+      {progress && <ProgressOverlay progress={progress} cancelling={cancelling} onCancel={cancelTask} />}
+      {prompt?.kind === "optimize" && (
+        <OptimizeDialog
+          icons={prompt.ids.map((id) => byId.get(id)).filter((i): i is Icon => !!i)}
+          everything={prompt.everything}
+          onOptimize={(maxSide) => void optimize(prompt.ids, maxSide)}
+          onClose={() => setPrompt(null)}
+        />
+      )}
+      {prompt?.kind === "favicons" && (
+        <FaviconDialog
+          onImport={(sites) => {
+            setPrompt(null);
+            void run(tracked("favicons", api.importFavicons(sites, importTags()))).then((result) => result && showImport(result));
+          }}
           onClose={() => setPrompt(null)}
         />
       )}

@@ -66,6 +66,8 @@ export interface ImportReport {
   duplicates: string[];
   /** (nom du fichier ou adresse, code d'erreur) */
   failed: [string, string][];
+  /** Import arrêté avant la fin (bouton « Annuler ») */
+  cancelled: boolean;
 }
 
 /** Résultat d'une recherche en ligne (`glypho_core::online::OnlineIcon`) */
@@ -89,6 +91,31 @@ export interface OnlinePick {
   author: string;
   license: string;
   page: string;
+}
+
+/** Avancement d'une tâche longue (événement « progress » de Rust) */
+export interface Progress {
+  task: "import" | "favicons" | "optimize";
+  /** « download » : téléchargement ; « import » : analyse et copie dans la bibliothèque */
+  phase: "download" | "import";
+  done: number;
+  total: number;
+  name: string;
+}
+
+/** Bilan d'une optimisation de taille (`glypho_core::model::OptimizeReport`) */
+export interface OptimizeReport {
+  optimized: string[];
+  unchanged: number;
+  /** Octets gagnés en tout */
+  saved: number;
+  failed: [string, string][];
+  cancelled: boolean;
+}
+
+export interface OptimizeResult {
+  report: OptimizeReport;
+  snapshot: Snapshot;
 }
 
 export interface ImportResult {
@@ -259,6 +286,8 @@ export const api = {
   librarySnapshot: () => invoke<Snapshot | null>("library_snapshot"),
   rescan: () => invoke<Snapshot | null>("rescan_library"),
   importIcons: (paths: string[], tags: string[]) => invoke<ImportResult>("import_icons", { paths, tags }),
+  importFavicons: (sites: string[], tags: string[]) => invoke<ImportResult>("import_favicons", { sites, tags }),
+  cancelTask: () => invoke<void>("cancel_task"),
   importUrls: (urls: string[], tags: string[]) => invoke<ImportResult>("import_urls", { urls, tags }),
   onlineSearch: (source: string, query: string, key: string) => invoke<OnlineIcon[]>("online_search", { source, query, key }),
   importOnline: (picks: OnlinePick[], tags: string[]) => invoke<ImportResult>("import_online", { picks, tags }),
@@ -270,6 +299,9 @@ export const api = {
   renameIcon: (id: string, name: string) => invoke<Icon>("rename_icon", { id, name }),
   deleteIcons: (ids: string[]) => invoke<Snapshot>("delete_icons", { ids }),
   updateMeta: (id: string, patch: MetaPatch) => invoke<Icon>("update_icon_meta", { id, patch }),
+  /** Mêmes propriétés pour plusieurs icônes (éditeur de masse) */
+  updateMetaMany: (ids: string[], patch: MetaPatch) => invoke<Snapshot>("update_icons_meta", { ids, patch }),
+  optimize: (ids: string[], maxSide: number) => invoke<OptimizeResult>("optimize_icons", { ids, maxSide }),
   setTag: (ids: string[], tag: string, on: boolean) => invoke<Snapshot>("set_icon_tag", { ids, tag, on }),
   createTag: (name: string, color: string, symbol: string, parent?: string) => invoke<Snapshot>("create_tag", { name, color, symbol, parent: parent ?? null }),
   updateTag: (id: string, patch: { name?: string; color?: string; symbol?: string }) => invoke<Snapshot>("update_tag", { id, ...patch }),

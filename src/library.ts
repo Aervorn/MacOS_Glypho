@@ -68,7 +68,7 @@ export function fold(text: string): string {
   return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 }
 
-/** Tous les mots de la recherche doivent se trouver dans le nom, le fichier, les tags, les
+/** Tous les mots de la recherche doivent se trouver dans le nom, les tags, les
  * métadonnées, le format ou les dimensions (« 512x512 »). */
 export function matches(icon: Icon, query: string, tagNames: Map<string, string>): boolean {
   const words = fold(query).split(/\s+/).filter(Boolean);
@@ -76,7 +76,6 @@ export function matches(icon: Icon, query: string, tagNames: Map<string, string>
   const haystack = fold(
     [
       icon.name,
-      icon.file,
       ...icon.tags.map((t) => tagNames.get(t) ?? ""),
       icon.author,
       icon.license,
