@@ -21,9 +21,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::format::{self, Format};
-use crate::model::{Icon, ImportData, ImportReport, MetaPatch, Snapshot, Tag, SavedSearch};
+use crate::model::{Icon, ImportData, ImportReport, MetaPatch, OptimizeReport, Snapshot, Tag, SavedSearch};
 use crate::duplicates::{self, Pair};
 use crate::names;
+use crate::optimize;
 use crate::svgmeta::{self, SvgMeta};
 
 pub const ICONS_DIR: &str = "Icons";
@@ -103,6 +104,8 @@ impl Library {
         let mut library = Library { root: root.to_path_buf(), icons, tags, searches, not_duplicates };
         library.rescan()?;
         library.fill_missing_analysis();
+        // Les fichiers gardent un nom aléatoire (un échec, disque en lecture seule par exemple, n'empêche pas l'ouverture)
+        let _ = library.randomize_file_names();
         Ok(library)
     }
 
@@ -203,16 +206,38 @@ impl Library {
         Ok(changed)
     }
 
-    /// Clarté et empreinte des icônes importées par une version précédente : calculées une fois, puis
-    /// enregistrées.
+    /// Clarté et empreinte des icônes importées par une version précédente (ou dont l'empreinte a changé de
+    /// format) : calculées une fois, en parallèle, puis enregistrées.
     fn fill_missing_analysis(&mut self) {
-        for i in 0..self.icons.len() {
-            let info = &self.icons[i].info;
-            if info.tone.is_some_and(|t| t.framed.is_some()) && info.fingerprint.is_some() {
-                continue;
-            }
-            let Ok((bytes, format)) = self.read(&self.icons[i].id) else { continue };
-            match format::analyze(&bytes, format) {
+        let current = |info: &crate::model::FileInfo| {
+            info.tone.is_some_and(|t| t.framed.is_some()) && info.fingerprint.as_deref().is_some_and(|f| f.is_empty() || f.starts_with(format::FINGERPRINT_VERSION))
+        };
+        let todo: Vec<usize> = (0..self.icons.len()).filter(|&i| !current(&self.icons[i].info)).collect();
+        if todo.is_empty() {
+            return;
+        }
+        let dir = self.icons_dir();
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+        let icons = &self.icons;
+        let results: Vec<(usize, Option<Result<(crate::model::Tone, String)>>)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = todo
+                .chunks(todo.len().div_ceil(workers))
+                .map(|chunk| {
+                    let dir = &dir;
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|&i| (i, read_file(dir, &icons[i]).ok().map(|(bytes, format)| format::analyze(&bytes, format))))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+        });
+        for (i, analysis) in results {
+            // Fichier illisible : on réessaiera à la prochaine ouverture
+            let Some(analysis) = analysis else { continue };
+            match analysis {
                 Ok((tone, fingerprint)) => {
                     self.icons[i].info.tone = Some(tone);
                     self.icons[i].info.fingerprint = Some(fingerprint);
@@ -227,149 +252,225 @@ impl Library {
         }
     }
 
+    /// Donne un nom aléatoire aux fichiers qui n'en ont pas (« VS Code 2.svg »…). Le nom de l'icône ne
+    /// change pas. Renvoie le nombre de fichiers renommés.
+    pub fn randomize_file_names(&mut self) -> Result<usize> {
+        let dir = self.icons_dir();
+        let mut renamed = 0;
+        for i in 0..self.icons.len() {
+            let path = PathBuf::from(&self.icons[i].file);
+            if names::is_random_stem(path.file_stem().and_then(|s| s.to_str()).unwrap_or("")) {
+                continue;
+            }
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+            let target = names::random_path(&dir, &ext);
+            // Un fichier qui ne se laisse pas renommer garde son nom
+            if std::fs::rename(dir.join(&self.icons[i].file), &target).is_err() {
+                continue;
+            }
+            self.icons[i].file = target.file_name().unwrap().to_string_lossy().into_owned();
+            self.save_icon(&self.icons[i])?;
+            renamed += 1;
+        }
+        Ok(renamed)
+    }
+
+    /// Tags demandés qui existent.
+    fn known_tags(&self, tags: &[String]) -> Vec<String> {
+        tags.iter().filter(|t| self.tags.iter().any(|x| &x.id == *t)).cloned().collect()
+    }
+
     /// Copie les fichiers dans la bibliothèque. Un fichier identique (même contenu) à une icône
     /// déjà présente est ignoré ; un format inconnu est refusé. Les icônes ajoutées reçoivent `tags`.
     pub fn import(&mut self, paths: &[PathBuf], tags: &[String]) -> ImportReport {
+        self.import_with(paths, tags, |_, _, _| true)
+    }
+
+    /// Comme [`Library::import`], avec le suivi de l'avancement : `progress(faits, total, nom)` est appelé après
+    /// chaque fichier ; répondre `false` arrête l'import (les icônes déjà ajoutées restent). Les fichiers sont
+    /// lus et analysés par lots, en parallèle.
+    pub fn import_with(&mut self, paths: &[PathBuf], tags: &[String], mut progress: impl FnMut(usize, usize, &str) -> bool) -> ImportReport {
         let mut report = ImportReport::default();
-        let tags: Vec<String> = tags.iter().filter(|t| self.tags.iter().any(|x| &x.id == *t)).cloned().collect();
+        let tags = self.known_tags(tags);
         let mut hashes: HashSet<String> = self.icons.iter().map(|i| i.info.sha256.clone()).collect();
         let dir = self.icons_dir();
+        let total = paths.len();
+        let mut done = 0;
 
-        for source in paths {
-            let label = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let result = (|| -> Result<Option<Icon>> {
-                let source_meta = std::fs::metadata(source)?;
-                let mut info = format::inspect(source)?;
-                if !hashes.insert(info.sha256.clone()) {
-                    return Ok(None);
-                }
-                let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
-                let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let target = names::unique_path(&dir, &names::sanitize(&stem), extension_for(source, format), |_| false);
-                std::fs::copy(source, &target)?;
-                let meta = embedded_meta(format, || std::fs::read(source).ok());
-                // Les dates du fichier copié sont celles de la copie : on garde celles de la bibliothèque
-                let copied = std::fs::metadata(&target)?;
-                info.modified_ms = format::modified_ms(&copied);
-                info.bytes = copied.len();
-                let file = target.file_name().unwrap().to_string_lossy().into_owned();
-                let mut icon = new_icon(file, stem, info, &source_meta, tags.clone());
-                self.apply_meta(&mut icon, meta)?;
-                Ok(Some(icon))
-            })();
-            match result {
-                Ok(Some(icon)) => {
-                    if let Err(e) = self.save_icon(&icon) {
-                        report.failed.push((label, e.to_string()));
-                        continue;
+        for chunk in paths.chunks(ANALYSIS_CHUNK) {
+            let inspected = parallel(chunk, |path| format::inspect(path));
+            for (source, info) in chunk.iter().zip(inspected) {
+                let label = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let result = (|| -> Result<Option<Icon>> {
+                    let source_meta = std::fs::metadata(source)?;
+                    let mut info = info?;
+                    if !hashes.insert(info.sha256.clone()) {
+                        return Ok(None);
                     }
-                    report.added.push(icon.id.clone());
-                    self.icons.push(icon);
+                    let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
+                    let stem = source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let target = names::random_path(&dir, extension_for(source, format));
+                    std::fs::copy(source, &target)?;
+                    let meta = embedded_meta(format, || std::fs::read(source).ok());
+                    // Les dates du fichier copié sont celles de la copie : on garde celles de la bibliothèque
+                    let copied = std::fs::metadata(&target)?;
+                    info.modified_ms = format::modified_ms(&copied);
+                    info.bytes = copied.len();
+                    let file = target.file_name().unwrap().to_string_lossy().into_owned();
+                    let mut icon = new_icon(file, stem, info, &source_meta, tags.clone());
+                    apply_meta(&mut icon, meta);
+                    Ok(Some(icon))
+                })();
+                self.finish_import(result, &label, &mut report);
+                done += 1;
+                if !progress(done, total, &label) {
+                    report.cancelled = true;
+                    return report;
                 }
-                Ok(None) => report.duplicates.push(label),
-                Err(e) => report.failed.push((label, e.code().to_string())),
             }
         }
         report
     }
 
-    /// Reprend dans la fiche ce que le fichier dit de lui, sans remplacer ce qu'on sait déjà.
-    /// Le titre ne devient le nom (et celui du fichier) que si le nom d'origine ne disait rien.
-    fn apply_meta(&self, icon: &mut Icon, meta: SvgMeta) -> Result<()> {
-        let fill = |field: &mut String, value: String| {
-            if field.is_empty() {
-                *field = value;
+    /// Range le résultat d'un fichier importé dans le bilan (et enregistre la fiche).
+    fn finish_import(&mut self, result: Result<Option<Icon>>, label: &str, report: &mut ImportReport) {
+        match result {
+            Ok(Some(icon)) => {
+                if let Err(e) = self.save_icon(&icon) {
+                    report.failed.push((label.to_string(), e.to_string()));
+                    return;
+                }
+                report.added.push(icon.id.clone());
+                self.icons.push(icon);
             }
-        };
-        fill(&mut icon.author, meta.author);
-        fill(&mut icon.license, meta.license);
-        fill(&mut icon.source, meta.source);
-        fill(&mut icon.notes, meta.description);
-        if !meta.created.is_empty() {
-            icon.created = meta.created;
+            Ok(None) => report.duplicates.push(label.to_string()),
+            Err(e) => report.failed.push((label.to_string(), e.code().to_string())),
         }
-        if svgmeta::better_name(&icon.name, &meta.title) {
-            let stem = names::sanitize(&meta.title);
-            let dir = self.icons_dir();
-            let extension = Path::new(&icon.file).extension().and_then(|e| e.to_str()).unwrap_or("svg").to_string();
-            let target = names::unique_path(&dir, &stem, &extension, |_| false);
-            std::fs::rename(dir.join(&icon.file), &target)?;
-            icon.file = target.file_name().unwrap().to_string_lossy().into_owned();
-            icon.name = stem;
-        }
-        Ok(())
     }
 
     /// Importe des contenus sans fichier (adresse web, presse-papiers), avec les mêmes règles que
     /// [`Library::import`] : doublons ignorés, format reconnu d'après le contenu.
     pub fn import_data(&mut self, items: Vec<ImportData>, tags: &[String]) -> ImportReport {
+        self.import_data_with(&items, tags, |_, _, _| true)
+    }
+
+    /// Comme [`Library::import_data`], avec le suivi de l'avancement (voir [`Library::import_with`]).
+    pub fn import_data_with(&mut self, items: &[ImportData], tags: &[String], mut progress: impl FnMut(usize, usize, &str) -> bool) -> ImportReport {
         let mut report = ImportReport::default();
-        let tags: Vec<String> = tags.iter().filter(|t| self.tags.iter().any(|x| &x.id == *t)).cloned().collect();
+        let tags = self.known_tags(tags);
         let mut hashes: HashSet<String> = self.icons.iter().map(|i| i.info.sha256.clone()).collect();
         let dir = self.icons_dir();
+        let total = items.len();
+        let mut done = 0;
 
-        for item in items {
-            let label = item.name.clone();
-            let result = (|| -> Result<Option<Icon>> {
-                let hint = Path::new(&item.name);
-                let mut info = format::inspect_bytes(&item.bytes, hint)?;
-                if !hashes.insert(info.sha256.clone()) {
-                    return Ok(None);
-                }
-                let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
-                let stem = hint.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                let stem = names::sanitize(&stem);
-                let target = names::unique_path(&dir, &stem, extension_for(hint, format), |_| false);
-                std::fs::write(&target, &item.bytes)?;
-                info.modified_ms = format::modified_ms(&std::fs::metadata(&target)?);
-                let file = target.file_name().unwrap().to_string_lossy().into_owned();
-                let mut icon = new_icon(file, stem, info, &std::fs::metadata(&target)?, tags.clone());
-                icon.source = item.source.trim().to_string();
-                icon.author = item.author.trim().to_string();
-                icon.license = item.license.trim().to_string();
-                self.apply_meta(&mut icon, embedded_meta(format, || Some(item.bytes.clone())))?;
-                Ok(Some(icon))
-            })();
-            match result {
-                Ok(Some(icon)) => {
-                    if let Err(e) = self.save_icon(&icon) {
-                        report.failed.push((label, e.to_string()));
-                        continue;
+        for chunk in items.chunks(ANALYSIS_CHUNK) {
+            let inspected = parallel(chunk, |item| format::inspect_bytes(&item.bytes, Path::new(&item.name)));
+            for (item, info) in chunk.iter().zip(inspected) {
+                let label = item.name.clone();
+                let result = (|| -> Result<Option<Icon>> {
+                    let hint = Path::new(&item.name);
+                    let mut info = info?;
+                    if !hashes.insert(info.sha256.clone()) {
+                        return Ok(None);
                     }
-                    report.added.push(icon.id.clone());
-                    self.icons.push(icon);
+                    let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
+                    let stem = hint.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    let stem = names::sanitize(&stem);
+                    let target = names::random_path(&dir, extension_for(hint, format));
+                    std::fs::write(&target, &item.bytes)?;
+                    info.modified_ms = format::modified_ms(&std::fs::metadata(&target)?);
+                    let file = target.file_name().unwrap().to_string_lossy().into_owned();
+                    let mut icon = new_icon(file, stem, info, &std::fs::metadata(&target)?, tags.clone());
+                    icon.source = item.source.trim().to_string();
+                    icon.author = item.author.trim().to_string();
+                    icon.license = item.license.trim().to_string();
+                    apply_meta(&mut icon, embedded_meta(format, || Some(item.bytes.clone())));
+                    Ok(Some(icon))
+                })();
+                self.finish_import(result, &label, &mut report);
+                done += 1;
+                if !progress(done, total, &label) {
+                    report.cancelled = true;
+                    return report;
                 }
-                Ok(None) => report.duplicates.push(label),
-                Err(e) => report.failed.push((label, e.code().to_string())),
             }
         }
         report
     }
 
+    /// Allège les fichiers de ces icônes (voir [`optimize`]) : le nouveau fichier prend la place de l'ancien, que
+    /// `discard` retire (l'app le met à la Corbeille). L'icône garde son identifiant, ses tags et ses
+    /// métadonnées ; seul son fichier change (donc aussi son extension si le format change). Les calculs se font
+    /// par lots, en parallèle ; `progress(faits, total, nom)` est appelé après chaque icône, `false` arrête.
+    pub fn optimize(
+        &mut self,
+        ids: &[String],
+        max_side: u32,
+        discard: impl Fn(&Path) -> std::io::Result<()>,
+        mut progress: impl FnMut(usize, usize, &str) -> bool,
+    ) -> OptimizeReport {
+        let mut report = OptimizeReport::default();
+        let dir = self.icons_dir();
+        let todo: Vec<Icon> = ids.iter().filter_map(|id| self.icon(id).cloned()).collect();
+        let total = todo.len();
+        let mut done = 0;
+        for chunk in todo.chunks(ANALYSIS_CHUNK) {
+            let computed = parallel(chunk, |icon| {
+                let (bytes, format) = read_file(&dir, icon)?;
+                Ok::<_, Error>((bytes.len() as u64, optimize::optimize(&bytes, format, max_side)?))
+            });
+            for (icon, result) in chunk.iter().zip(computed) {
+                match result {
+                    Ok((before, Some((bytes, format)))) => match self.replace_file(&icon.id, &bytes, format, &discard) {
+                        Ok(_) => {
+                            report.optimized.push(icon.id.clone());
+                            report.saved += before.saturating_sub(bytes.len() as u64);
+                        }
+                        Err(e) => report.failed.push((icon.name.clone(), e.code().to_string())),
+                    },
+                    Ok((_, None)) => report.unchanged += 1,
+                    Err(e) => report.failed.push((icon.name.clone(), e.code().to_string())),
+                }
+                done += 1;
+                if !progress(done, total, &icon.name) {
+                    report.cancelled = true;
+                    return report;
+                }
+            }
+        }
+        report
+    }
+
+    /// Remplace le fichier d'une icône par un nouveau contenu. L'ancien fichier est retiré par `discard` avant
+    /// toute modification de la fiche : si cela échoue, rien n'a changé.
+    pub fn replace_file(&mut self, id: &str, bytes: &[u8], format: Format, discard: impl Fn(&Path) -> std::io::Result<()>) -> Result<Icon> {
+        let old = self.icon_path(id).ok_or_else(|| Error::IconNotFound(id.to_string()))?;
+        let target = names::random_path(&self.icons_dir(), format.extension());
+        let mut info = format::inspect_bytes(bytes, &target)?;
+        std::fs::write(&target, bytes)?;
+        if old.exists() {
+            if let Err(e) = discard(&old) {
+                let _ = std::fs::remove_file(&target);
+                return Err(e.into());
+            }
+        }
+        info.modified_ms = format::modified_ms(&std::fs::metadata(&target)?);
+        let icon = self.icon_mut(id)?;
+        icon.file = target.file_name().unwrap().to_string_lossy().into_owned();
+        icon.info = info;
+        let icon = icon.clone();
+        self.save_icon(&icon)?;
+        Ok(icon)
+    }
+
+    /// Change le nom affiché. Le fichier garde son nom aléatoire : plusieurs icônes peuvent s'appeler pareil.
     pub fn rename(&mut self, id: &str, name: &str) -> Result<Icon> {
         let name = name.trim();
         if name.is_empty() {
             return Err(Error::EmptyName);
         }
-        let dir = self.icons_dir();
-        let icon = self.icon_mut(id)?.clone();
-        let ext = Path::new(&icon.file).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-        let wanted = names::sanitize(name);
-        let current_stem = Path::new(&icon.file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let mut file = icon.file.clone();
-        if wanted != current_stem {
-            // Seule la casse change : renommage direct (le disque ne distingue pas les deux noms)
-            let target = if wanted.to_lowercase() == current_stem.to_lowercase() {
-                dir.join(if ext.is_empty() { wanted.clone() } else { format!("{wanted}.{ext}") })
-            } else {
-                names::unique_path(&dir, &wanted, &ext, |_| false)
-            };
-            std::fs::rename(dir.join(&icon.file), &target)?;
-            file = target.file_name().unwrap().to_string_lossy().into_owned();
-        }
         let icon = self.icon_mut(id)?;
         icon.name = name.to_string();
-        icon.file = file;
         let icon = icon.clone();
         self.save_icon(&icon)?;
         Ok(icon)
@@ -448,22 +549,21 @@ impl Library {
 
     pub fn update_meta(&mut self, id: &str, patch: MetaPatch) -> Result<Icon> {
         let icon = self.icon_mut(id)?;
-        let set = |field: &mut String, value: Option<String>| {
-            if let Some(v) = value {
-                *field = v.trim().to_string();
-            }
-        };
-        set(&mut icon.author, patch.author);
-        set(&mut icon.license, patch.license);
-        set(&mut icon.source, patch.source);
-        set(&mut icon.notes, patch.notes);
-        set(&mut icon.created, patch.created);
-        if let Some(f) = patch.favorite {
-            icon.favorite = f;
-        }
+        apply_patch(icon, &patch);
         let icon = icon.clone();
         self.save_icon(&icon)?;
         Ok(icon)
+    }
+
+    /// Applique les mêmes changements à plusieurs icônes (éditeur de masse).
+    pub fn update_meta_many(&mut self, ids: &[String], patch: &MetaPatch) -> Result<()> {
+        for id in ids {
+            let icon = self.icon_mut(id)?;
+            apply_patch(icon, patch);
+            let icon = icon.clone();
+            self.save_icon(&icon)?;
+        }
+        Ok(())
     }
 
     /// Ajoute (`on`) ou retire le tag des icônes.
@@ -630,10 +730,64 @@ impl Library {
     /// Contenu et format du fichier d'une icône.
     pub fn read(&self, id: &str) -> Result<(Vec<u8>, Format)> {
         let icon = self.icon(id).ok_or_else(|| Error::IconNotFound(id.to_string()))?;
-        let path = self.icons_dir().join(&icon.file);
-        let bytes = std::fs::read(&path)?;
-        let format = icon.info.format.or_else(|| Format::detect(&bytes, &path)).ok_or_else(|| Error::UnsupportedFormat(icon.file.clone()))?;
-        Ok((bytes, format))
+        read_file(&self.icons_dir(), icon)
+    }
+}
+
+/// Contenu et format du fichier d'une icône, dans le dossier `Icons/`.
+fn read_file(dir: &Path, icon: &Icon) -> Result<(Vec<u8>, Format)> {
+    let path = dir.join(&icon.file);
+    let bytes = std::fs::read(&path)?;
+    let format = icon.info.format.or_else(|| Format::detect(&bytes, &path)).ok_or_else(|| Error::UnsupportedFormat(icon.file.clone()))?;
+    Ok((bytes, format))
+}
+
+/// Applique `job` à chaque élément, en parallèle, et rend les résultats dans l'ordre.
+fn parallel<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|scope| {
+        let job = &job;
+        let handles: Vec<_> = items.iter().map(|item| scope.spawn(move || job(item))).collect();
+        handles.into_iter().map(|h| h.join().expect("analysis thread panicked")).collect()
+    })
+}
+
+/// Nombre de fichiers lus et analysés à la fois pendant un import.
+const ANALYSIS_CHUNK: usize = 8;
+
+/// Reprend dans la fiche ce que le fichier dit de lui, sans remplacer ce qu'on sait déjà.
+/// Le titre ne devient le nom que si le nom d'origine ne disait rien.
+fn apply_meta(icon: &mut Icon, meta: SvgMeta) {
+    let fill = |field: &mut String, value: String| {
+        if field.is_empty() {
+            *field = value;
+        }
+    };
+    fill(&mut icon.author, meta.author);
+    fill(&mut icon.license, meta.license);
+    fill(&mut icon.source, meta.source);
+    fill(&mut icon.notes, meta.description);
+    if !meta.created.is_empty() {
+        icon.created = meta.created;
+    }
+    if svgmeta::better_name(&icon.name, &meta.title) {
+        icon.name = names::sanitize(&meta.title);
+    }
+}
+
+/// Champs donnés par `patch` ; les absents ne changent pas.
+fn apply_patch(icon: &mut Icon, patch: &MetaPatch) {
+    let set = |field: &mut String, value: &Option<String>| {
+        if let Some(v) = value {
+            *field = v.trim().to_string();
+        }
+    };
+    set(&mut icon.author, &patch.author);
+    set(&mut icon.license, &patch.license);
+    set(&mut icon.source, &patch.source);
+    set(&mut icon.notes, &patch.notes);
+    set(&mut icon.created, &patch.created);
+    if let Some(f) = patch.favorite {
+        icon.favorite = f;
     }
 }
 
@@ -711,9 +865,11 @@ mod tests {
         std::fs::write(src.path().join("icon.svg"), svg).unwrap();
         let report = lib.import(&[src.path().join("icon.svg")], &[]);
         let icon = lib.icon(&report.added[0]).unwrap();
-        assert_eq!((icon.name.as_str(), icon.file.as_str()), ("Rocket", "Rocket.svg"));
+        // Le titre devient le nom affiché ; le fichier garde un nom aléatoire
+        assert_eq!(icon.name, "Rocket");
+        assert!(is_random_file(&icon.file, "svg"), "{}", icon.file);
         assert_eq!((icon.author.as_str(), icon.license.as_str(), icon.notes.as_str()), ("Ada", "MIT", "Take-off"));
-        assert!(lib.icons_dir().join("Rocket.svg").is_file());
+        assert!(lib.icons_dir().join(&icon.file).is_file());
 
         // Import depuis le web : l'auteur donné par la source l'emporte, un nom parlant reste
         let data = ImportData { name: "star-big.svg".into(), bytes: svg.replace("Take-off", "Other").into_bytes(), source: String::new(), author: "Site".into(), license: String::new() };
@@ -750,7 +906,9 @@ mod tests {
         let report = lib.import(&paths, std::slice::from_ref(&tag.id));
         assert_eq!(report.added.len(), 2);
         assert_eq!(report.failed.len(), 1);
-        assert!(lib_dir.path().join("Icons/star.svg").exists());
+        let star = lib.snapshot().icons.into_iter().find(|i| i.name == "star").unwrap();
+        assert!(is_random_file(&star.file, "svg"));
+        assert!(lib_dir.path().join("Icons").join(&star.file).exists());
         assert!(lib.snapshot().icons.iter().all(|i| i.tags == [tag.id.clone()]));
 
         // Même contenu sous un autre nom : doublon
@@ -779,12 +937,14 @@ mod tests {
         assert_eq!(report.failed.len(), 1);
         let icon = lib.icon(&report.added[0]).unwrap();
         // Sans extension : celle du format reconnu ; la source est gardée
-        assert_eq!(icon.file, "home icon.svg");
+        assert_eq!(icon.name, "home icon");
+        assert!(is_random_file(&icon.file, "svg"));
         assert_eq!(icon.source, "https://example.com/home");
         assert_eq!((icon.author.as_str(), icon.license.as_str()), ("Jane", "MIT"));
         // Extension trompeuse : le contenu l'emporte
-        assert_eq!(lib.icon(&report.added[1]).unwrap().file, "pixel.png");
-        assert!(lib_dir.path().join("Icons/pixel.png").exists());
+        let pixel = lib.icon(&report.added[1]).unwrap();
+        assert!(is_random_file(&pixel.file, "png"));
+        assert!(lib_dir.path().join("Icons").join(&pixel.file).exists());
     }
 
     #[test]
@@ -809,7 +969,7 @@ mod tests {
         assert!(kept.favorite);
         assert_eq!(kept.author, "Jane");
         assert!(lib.icon(&star).is_none());
-        assert!(!lib_dir.path().join("Icons/star.svg").exists());
+        assert_eq!(std::fs::read_dir(lib_dir.path().join("Icons")).unwrap().count(), 2, "le fichier fusionné est parti");
 
         // « Pas des doublons » : retenu, même après réouverture
         lib.import(&[src.path().join("star.svg")], &[]);
@@ -819,28 +979,97 @@ mod tests {
         assert!(Library::open(lib_dir.path()).unwrap().duplicate_groups(None).is_empty());
     }
 
+    /// Nom de fichier aléatoire de Glypho (12 chiffres hexadécimaux) avec cette extension.
+    fn is_random_file(file: &str, ext: &str) -> bool {
+        let path = Path::new(file);
+        path.extension().and_then(|e| e.to_str()) == Some(ext) && names::is_random_stem(path.file_stem().and_then(|s| s.to_str()).unwrap_or(""))
+    }
+
     #[test]
-    fn rename_renames_the_file() {
+    fn rename_keeps_the_random_file_and_allows_identical_names() {
+        let (lib_dir, src, mut lib) = setup();
+        std::fs::copy(src.path().join("star.svg"), src.path().join("other.svg")).unwrap();
+        std::fs::write(src.path().join("other.svg"), STAR.replace("#f5a524", "#00aa00")).unwrap();
+        let report = lib.import(&[src.path().join("star.svg"), src.path().join("other.svg")], &[]);
+        let (a, b) = (report.added[0].clone(), report.added[1].clone());
+        let file_a = lib.icon(&a).unwrap().file.clone();
+        // Deux icônes portent le même nom, sans « 2 » nulle part
+        let renamed_a = lib.rename(&a, "VS Code").unwrap();
+        let renamed_b = lib.rename(&b, "VS Code").unwrap();
+        assert_eq!((renamed_a.name.as_str(), renamed_b.name.as_str()), ("VS Code", "VS Code"));
+        assert_eq!(renamed_a.file, file_a, "le fichier n'est pas renommé");
+        assert_ne!(renamed_a.file, renamed_b.file);
+        assert!(lib_dir.path().join("Icons").join(&file_a).exists());
+        assert!(lib.rename(&a, "  ").is_err());
+        assert_eq!(Library::open(lib_dir.path()).unwrap().icon(&b).unwrap().name, "VS Code");
+    }
+
+    #[test]
+    fn existing_files_get_random_names_when_the_library_opens() {
         let (lib_dir, src, mut lib) = setup();
         let report = lib.import(&[src.path().join("star.svg")], &[]);
-        let id = &report.added[0];
-        let icon = lib.rename(id, "Gold star").unwrap();
-        assert_eq!(icon.file, "Gold star.svg");
-        assert!(lib_dir.path().join("Icons/Gold star.svg").exists());
-        assert!(!lib_dir.path().join("Icons/star.svg").exists());
-        // Changement de casse seulement
-        let icon = lib.rename(id, "gold Star").unwrap();
-        assert_eq!(icon.file, "gold Star.svg");
-        assert!(lib.rename(id, "  ").is_err());
+        let id = report.added[0].clone();
+        // Fichier d'une version précédente : nommé d'après l'icône
+        let old = lib.icon(&id).unwrap().file.clone();
+        std::fs::rename(lib_dir.path().join("Icons").join(&old), lib_dir.path().join("Icons/VS Code 2.svg")).unwrap();
+        lib.icons[0].file = "VS Code 2.svg".into();
+        lib.icons[0].name = "VS Code".into();
+        lib.save_icon(&lib.icons[0].clone()).unwrap();
+        // Un fichier ajouté à la main dans le Finder
+        std::fs::copy(src.path().join("red.png"), lib_dir.path().join("Icons/Rouge.png")).unwrap();
+
+        let reopened = Library::open(lib_dir.path()).unwrap();
+        let icons = reopened.snapshot().icons;
+        assert_eq!(icons.len(), 2);
+        assert!(icons.iter().all(|i| is_random_file(&i.file, if i.name == "Rouge" { "png" } else { "svg" })), "{icons:?}");
+        assert!(icons.iter().any(|i| i.name == "VS Code"));
+        assert!(!lib_dir.path().join("Icons/VS Code 2.svg").exists());
+        // Rien à refaire à la réouverture
+        assert_eq!(Library::open(lib_dir.path()).unwrap().snapshot().icons.iter().map(|i| &i.file).collect::<Vec<_>>(), icons.iter().map(|i| &i.file).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn import_reports_progress_and_can_be_cancelled() {
+        let (_lib_dir, src, mut lib) = setup();
+        for n in 0..5 {
+            std::fs::write(src.path().join(format!("i{n}.svg")), STAR.replace("#f5a524", &format!("#00{n}{n}00"))).unwrap();
+        }
+        let paths: Vec<PathBuf> = (0..5).map(|n| src.path().join(format!("i{n}.svg"))).collect();
+        let mut seen = Vec::new();
+        let report = lib.import_with(&paths, &[], |done, total, name| {
+            seen.push((done, total, name.to_string()));
+            done < 3
+        });
+        assert_eq!(seen.iter().map(|(d, t, _)| (*d, *t)).collect::<Vec<_>>(), [(1, 5), (2, 5), (3, 5)]);
+        assert_eq!(seen[0].2, "i0.svg");
+        assert!(report.cancelled);
+        assert_eq!(report.added.len(), 3);
+        assert_eq!(lib.snapshot().icons.len(), 3);
+    }
+
+    #[test]
+    fn bulk_update_changes_every_selected_icon() {
+        let (_lib_dir, src, mut lib) = setup();
+        let report = lib.import(&[src.path().join("star.svg"), src.path().join("red.png")], &[]);
+        lib.update_meta(&report.added[0], MetaPatch { notes: Some("garde".into()), ..Default::default() }).unwrap();
+        let patch = MetaPatch { license: Some(" MIT ".into()), author: Some("Jane".into()), created: Some("2025-05-01".into()), ..Default::default() };
+        lib.update_meta_many(&report.added, &patch).unwrap();
+        for id in &report.added {
+            let icon = lib.icon(id).unwrap();
+            assert_eq!((icon.license.as_str(), icon.author.as_str(), icon.created.as_str()), ("MIT", "Jane", "2025-05-01"));
+        }
+        assert_eq!(lib.icon(&report.added[0]).unwrap().notes, "garde", "un champ absent du changement n'est pas touché");
+        assert!(lib.update_meta_many(&["absent".to_string()], &patch).is_err());
     }
 
     #[test]
     fn rescan_follows_the_folder() {
         let (lib_dir, src, mut lib) = setup();
-        lib.import(&[src.path().join("star.svg")], &[]);
+        let report = lib.import(&[src.path().join("star.svg")], &[]);
+        let star_file = lib.icon(&report.added[0]).unwrap().file.clone();
         // Ajout et suppression à la main dans le Finder
         std::fs::copy(src.path().join("red.png"), lib_dir.path().join("Icons/added.png")).unwrap();
-        std::fs::remove_file(lib_dir.path().join("Icons/star.svg")).unwrap();
+        std::fs::remove_file(lib_dir.path().join("Icons").join(star_file)).unwrap();
         assert!(lib.rescan().unwrap());
         let snap = lib.snapshot();
         assert_eq!(snap.icons.len(), 1);
@@ -910,4 +1139,82 @@ mod tests {
         assert!(lib.snapshot().tags.iter().all(|t| t.parent.is_empty()));
     }
 
+
+    #[test]
+    fn optimize_replaces_big_files_and_keeps_the_rest() {
+        let (_l, src, mut lib) = setup();
+        let mut seed = 99u32;
+        let noisy = image::RgbaImage::from_fn(1500, 1500, |_, _| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
+        });
+        std::fs::write(src.path().join("big.png"), format::png_bytes(&noisy).unwrap()).unwrap();
+        // Petite icône déjà compacte : elle doit rester telle quelle
+        let (compact, _) = optimize::optimize(&red_png(16, 16), Format::Png, 512).unwrap().unwrap();
+        std::fs::write(src.path().join("red.png"), compact).unwrap();
+        lib.import(&[src.path().join("big.png"), src.path().join("red.png")], &[]);
+        let big = lib.icons.iter().find(|i| i.name == "big").unwrap().clone();
+        let red = lib.icons.iter().find(|i| i.name == "red").unwrap().clone();
+        lib.update_meta(&big.id, MetaPatch { author: Some("Moi".into()), ..Default::default() }).unwrap();
+        let old_path = lib.icon_path(&big.id).unwrap();
+
+        let trashed = std::cell::RefCell::new(Vec::new());
+        let mut steps = Vec::new();
+        let report = lib.optimize(
+            &[big.id.clone(), red.id.clone()],
+            512,
+            |p| {
+                trashed.borrow_mut().push(p.to_path_buf());
+                Ok(())
+            },
+            |done, total, _| {
+                steps.push((done, total));
+                true
+            },
+        );
+        assert_eq!(report.optimized, vec![big.id.clone()]);
+        assert_eq!(report.unchanged, 1);
+        assert!(report.saved > 100_000);
+        assert_eq!(steps, vec![(1, 2), (2, 2)]);
+        // L'ancien fichier est parti à la « Corbeille », le nouveau est là, la fiche suit
+        assert_eq!(*trashed.borrow(), vec![old_path]);
+        let after = lib.icon(&big.id).unwrap();
+        assert_ne!(after.file, big.file);
+        assert!(lib.icon_path(&big.id).unwrap().exists());
+        assert_eq!((after.info.width, after.info.height), (512, 512));
+        assert_eq!(after.author, "Moi");
+        assert_ne!(after.info.sha256, big.info.sha256);
+        // Intact après une réouverture
+        let reopened = Library::open(lib.root()).unwrap();
+        assert_eq!(reopened.icon(&big.id).unwrap().file, after.file);
+    }
+
+    #[test]
+    fn optimize_changes_nothing_when_the_trash_fails() {
+        let (_l, src, mut lib) = setup();
+        let mut seed = 5u32;
+        let noisy = image::RgbaImage::from_fn(900, 900, |_, _| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
+        });
+        std::fs::write(src.path().join("big.png"), format::png_bytes(&noisy).unwrap()).unwrap();
+        lib.import(&[src.path().join("big.png")], &[]);
+        let id = lib.icons[0].id.clone();
+        let before = lib.icon(&id).unwrap().clone();
+        let report = lib.optimize(&[id.clone()], 300, |_| Err(std::io::Error::other("corbeille indisponible")), |_, _, _| true);
+        assert!(report.optimized.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(lib.icon(&id).unwrap().file, before.file);
+        // Aucun fichier orphelin : seul l'original reste dans Icons/
+        assert_eq!(std::fs::read_dir(lib.icons_dir()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn optimize_can_be_cancelled() {
+        let (_l, src, mut lib) = setup();
+        lib.import(&[src.path().join("star.svg"), src.path().join("red.png")], &[]);
+        let ids: Vec<String> = lib.icons.iter().map(|i| i.id.clone()).collect();
+        let report = lib.optimize(&ids, 512, |_| Ok(()), |_, _, _| false);
+        assert!(report.cancelled);
+    }
 }

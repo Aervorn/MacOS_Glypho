@@ -19,6 +19,28 @@ pub fn sanitize(name: &str) -> String {
     }
 }
 
+/// Nom de fichier aléatoire (12 chiffres hexadécimaux, sans extension) : les fichiers de `Icons/` ne portent
+/// plus le nom de l'icône, pour que plusieurs icônes puissent s'appeler pareil.
+pub fn random_stem() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..12].to_string()
+}
+
+/// Ce nom de fichier (sans extension) est-il un nom aléatoire de Glypho ?
+pub fn is_random_stem(stem: &str) -> bool {
+    stem.len() == 12 && stem.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Chemin `dir/<nom aléatoire>.ext` qui n'existe pas encore.
+pub fn random_path(dir: &Path, ext: &str) -> PathBuf {
+    loop {
+        let stem = random_stem();
+        let path = dir.join(if ext.is_empty() { stem } else { format!("{stem}.{ext}") });
+        if !path.exists() {
+            return path;
+        }
+    }
+}
+
 /// Nom de fichier tiré d'une adresse web : dernier segment du chemin, sans la requête et décodé
 /// (`…/home%20icon.svg?v=2` → `home icon.svg`). À défaut, le nom du site (`example.com`).
 pub fn file_name_from_url(url: &str) -> String {
@@ -112,6 +134,19 @@ mod tests {
         let text = "https://a.com/x.svg\n  <https://b.com/y.png> ftp://c.com/z.ico pas une adresse http://d.org/i.ico";
         assert_eq!(urls_in_text(text), vec!["https://a.com/x.svg", "https://b.com/y.png", "http://d.org/i.ico"]);
         assert!(urls_in_text("<svg></svg>").is_empty());
+    }
+
+    #[test]
+    fn random_names_are_recognized() {
+        let stem = random_stem();
+        assert!(is_random_stem(&stem));
+        assert_ne!(stem, random_stem());
+        assert!(!is_random_stem("VS Code 2"));
+        assert!(!is_random_stem("0123456789ag"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = random_path(dir.path(), "svg");
+        assert_eq!(path.extension().unwrap(), "svg");
+        assert!(is_random_stem(path.file_stem().unwrap().to_str().unwrap()));
     }
 
     #[test]

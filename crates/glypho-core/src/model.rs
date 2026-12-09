@@ -163,4 +163,33 @@ pub struct ImportReport {
     pub duplicates: Vec<String>,
     /// Fichiers refusés : format inconnu ou illisible (nom du fichier, raison).
     pub failed: Vec<(String, String)>,
+    /// L'import a été interrompu avant la fin (bouton « Annuler »).
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// Bilan d'une optimisation de taille.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptimizeReport {
+    /// Identifiants des icônes devenues plus légères.
+    pub optimized: Vec<String>,
+    /// Icônes laissées telles quelles : déjà légères, ou format non géré.
+    pub unchanged: usize,
+    /// Octets gagnés en tout.
+    pub saved: u64,
+    /// Icônes en échec (nom, raison).
+    pub failed: Vec<(String, String)>,
+    /// La tâche a été interrompue avant la fin (bouton « Annuler »).
+    pub cancelled: bool,
+}
+
+impl ImportReport {
+    /// Ajoute le bilan d'un lot au bilan général.
+    pub fn extend(&mut self, other: ImportReport) {
+        self.added.extend(other.added);
+        self.duplicates.extend(other.duplicates);
+        self.failed.extend(other.failed);
+        self.cancelled |= other.cancelled;
+    }
 }

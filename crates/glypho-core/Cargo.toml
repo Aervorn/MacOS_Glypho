@@ -19,6 +19,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 ico = "0.6"
 icns = "0.5"
 roxmltree = "0.21"
+# Adresses web (favicons : adresse d'un site, liens relatifs)
+url = "2"
 # Moteur de VTracer (MIT / Apache-2.0), pour vectoriser les images monochromes
 visioncortex = "0.9"
 
