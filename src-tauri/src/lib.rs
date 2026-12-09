@@ -13,11 +13,12 @@ mod window_frame;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use glypho_core::export::ExportOptions;
 use glypho_core::library::Library;
-use glypho_core::model::{Icon, ImportData, ImportReport, MetaPatch, Snapshot};
+use glypho_core::model::{Icon, ImportData, ImportReport, MetaPatch, OptimizeReport, Snapshot};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State};
 
@@ -28,6 +29,8 @@ pub struct AppState {
     settings: Mutex<Settings>,
     config_dir: PathBuf,
     thumbs_dir: PathBuf,
+    /// Demande d'arrêt de la tâche longue en cours (bouton « Annuler » de la barre de progression).
+    cancel: AtomicBool,
 }
 
 /// Erreur renvoyée à l'interface : un code qu'elle traduit (`errors.<code>`) et le message technique.
@@ -66,6 +69,43 @@ fn with_library<T>(state: &AppState, f: impl FnOnce(&mut Library) -> CmdResult<T
     let mut guard = state.library.lock().unwrap();
     let library = guard.as_mut().ok_or_else(no_library)?;
     f(library)
+}
+
+// --- Tâches longues : avancement et annulation ---------------------------------------------
+
+/// Avancement d'une tâche longue, reçu par l'interface (événement « progress »).
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    /// « import », « favicons » ou « optimize ».
+    task: &'static str,
+    /// « download » (téléchargement) ou « import » (analyse et copie dans la bibliothèque).
+    phase: &'static str,
+    done: usize,
+    total: usize,
+    name: String,
+}
+
+/// Prépare une tâche : l'éventuelle demande d'arrêt précédente n'a plus lieu d'être.
+fn begin_task(app: &tauri::AppHandle) {
+    app.state::<AppState>().cancel.store(false, Ordering::Relaxed);
+}
+
+/// Envoie l'avancement à l'interface. Renvoie `false` si l'utilisateur a demandé l'arrêt.
+fn report(app: &tauri::AppHandle, task: &'static str, phase: &'static str, done: usize, total: usize, name: &str) -> bool {
+    let _ = app.emit("progress", Progress { task, phase, done, total, name: name.to_string() });
+    !app.state::<AppState>().cancel.load(Ordering::Relaxed)
+}
+
+/// Arrête la tâche longue en cours : ce qui est déjà fait est conservé.
+#[tauri::command]
+fn cancel_task(state: State<'_, AppState>) {
+    state.cancel.store(true, Ordering::Relaxed);
+}
+
+/// Exécute `f` hors du fil principal (sinon la fenêtre se fige pendant un gros import).
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| CmdError::new("io", e))?
 }
 
 // --- Application -------------------------------------------------------------------------
@@ -225,11 +265,21 @@ fn keep_apart(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<()> {
     with_library(&state, |lib| Ok(lib.keep_apart(&ids)?))
 }
 
+/// Importe des fichiers et des dossiers, avec l'avancement (événement « progress ») et l'annulation.
 #[tauri::command]
-async fn import_icons(state: State<'_, AppState>, paths: Vec<String>, tags: Vec<String>) -> CmdResult<ImportResult> {
-    let paths: Vec<PathBuf> = expand_folders(paths.into_iter().map(PathBuf::from).collect());
+async fn import_icons(app: tauri::AppHandle, paths: Vec<String>, tags: Vec<String>) -> CmdResult<ImportResult> {
+    blocking(move || {
+        begin_task(&app);
+        let paths: Vec<PathBuf> = expand_folders(paths.into_iter().map(PathBuf::from).collect());
+        import_files(&app, &paths, &tags)
+    })
+    .await
+}
+
+fn import_files(app: &tauri::AppHandle, paths: &[PathBuf], tags: &[String]) -> CmdResult<ImportResult> {
+    let state = app.state::<AppState>();
     with_library(&state, |lib| {
-        let report = lib.import(&paths, &tags);
+        let report = lib.import_with(paths, tags, |done, total, name| report(app, "import", "import", done, total, name));
         Ok(import_result(lib, report))
     })
 }
@@ -260,9 +310,42 @@ fn download(agent: &ureq::Agent, url: &str) -> Result<ImportData, String> {
     Ok(ImportData { name: glypho_core::file_name_from_url(&final_url), bytes, source: url.to_string(), author: String::new(), license: String::new() })
 }
 
-/// Télécharge les adresses, quelques-unes à la fois. Renvoie les contenus et les échecs (adresse, code).
-fn download_all(urls: Vec<String>) -> (Vec<ImportData>, Vec<(String, String)>) {
-    download_picks(urls.into_iter().map(|url| OnlinePick { url, ..Default::default() }).collect())
+/// Télécharge `jobs` six par six, avec l'avancement. Renvoie les contenus, les échecs (nom, code) et
+/// `true` si l'utilisateur a annulé.
+fn fetch_all<T: Sync>(
+    app: &tauri::AppHandle,
+    task: &'static str,
+    jobs: &[T],
+    fetch: impl Fn(&ureq::Agent, &T) -> Result<ImportData, String> + Sync,
+    label: impl Fn(&T) -> String,
+) -> (Vec<ImportData>, Vec<(String, String)>, bool) {
+    let agent = online::agent();
+    let mut items = Vec::new();
+    let mut failed = Vec::new();
+    let mut done = 0;
+    if !report(app, task, "download", 0, jobs.len(), "") {
+        return (items, failed, true);
+    }
+    let (agent_ref, fetch_ref) = (&agent, &fetch);
+    for chunk in jobs.chunks(6) {
+        let results: Vec<Result<ImportData, String>> = std::thread::scope(|scope| {
+            // `move` : chaque fil garde ses propres références, sans emprunter la variable de la boucle
+            let handles: Vec<_> = chunk.iter().map(|job| scope.spawn(move || fetch_ref(agent_ref, job))).collect();
+            handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("network".to_string()))).collect()
+        });
+        for (job, result) in chunk.iter().zip(results) {
+            match result {
+                Ok(item) => items.push(item),
+                Err(code) => failed.push((label(job), code)),
+            }
+        }
+        done += chunk.len();
+        let name = chunk.last().map(&label).unwrap_or_default();
+        if !report(app, task, "download", done, jobs.len(), &name) {
+            return (items, failed, true);
+        }
+    }
+    (items, failed, false)
 }
 
 /// Un fichier à télécharger, avec ce que la recherche en ligne sait de lui.
@@ -278,35 +361,94 @@ struct OnlinePick {
     page: String,
 }
 
-fn download_picks(picks: Vec<OnlinePick>) -> (Vec<ImportData>, Vec<(String, String)>) {
-    let agent = online::agent();
-    let mut items = Vec::new();
-    let mut failed = Vec::new();
-    for chunk in picks.chunks(6) {
-        let results: Vec<(&OnlinePick, Result<ImportData, String>)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = chunk.iter().map(|pick| (pick, scope.spawn(|| download(&agent, &pick.url)))).collect();
-            handles.into_iter().map(|(pick, h)| (pick, h.join().unwrap_or_else(|_| Err("network".to_string())))).collect()
-        });
-        for (pick, result) in results {
-            match result {
-                Ok(mut item) => {
-                    if !pick.name.trim().is_empty() {
-                        // Le format est reconnu d'après le contenu : l'extension du fichier sert seulement d'indice
-                        let ext = std::path::Path::new(&item.name).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
-                        item.name = if ext.is_empty() { pick.name.clone() } else { format!("{}.{ext}", pick.name) };
-                    }
-                    if !pick.page.is_empty() {
-                        item.source = pick.page.clone();
-                    }
-                    item.author = pick.author.clone();
-                    item.license = pick.license.clone();
-                    items.push(item);
+fn download_pick(agent: &ureq::Agent, pick: &OnlinePick) -> Result<ImportData, String> {
+    let mut item = download(agent, &pick.url)?;
+    if !pick.name.trim().is_empty() {
+        // Le format est reconnu d'après le contenu : l'extension du fichier sert seulement d'indice
+        let ext = std::path::Path::new(&item.name).extension().and_then(|e| e.to_str()).unwrap_or("").to_string();
+        item.name = if ext.is_empty() { pick.name.clone() } else { format!("{}.{ext}", pick.name) };
+    }
+    if !pick.page.is_empty() {
+        item.source = pick.page.clone();
+    }
+    item.author = pick.author.clone();
+    item.license = pick.license.clone();
+    Ok(item)
+}
+
+fn pick_label(pick: &OnlinePick) -> String {
+    if pick.name.is_empty() { pick.url.clone() } else { pick.name.clone() }
+}
+
+fn download_picks(app: &tauri::AppHandle, task: &'static str, picks: Vec<OnlinePick>) -> (Vec<ImportData>, Vec<(String, String)>, bool) {
+    fetch_all(app, task, &picks, download_pick, pick_label)
+}
+
+fn download_all(app: &tauri::AppHandle, task: &'static str, urls: Vec<String>) -> (Vec<ImportData>, Vec<(String, String)>, bool) {
+    download_picks(app, task, urls.into_iter().map(|url| OnlinePick { url, ..Default::default() }).collect())
+}
+
+/// Ajoute à la bibliothèque ce qui a été téléchargé (phase « import » de la progression).
+fn import_downloaded(app: &tauri::AppHandle, task: &'static str, downloaded: (Vec<ImportData>, Vec<(String, String)>, bool), tags: &[String]) -> CmdResult<ImportResult> {
+    let (items, failed, cancelled) = downloaded;
+    let state = app.state::<AppState>();
+    with_library(&state, |lib| {
+        // Annulé pendant le téléchargement : on garde tout de même ce qui est arrivé
+        let mut report = if items.is_empty() { ImportReport::default() } else { lib.import_data_with(&items, tags, |done, total, name| report(app, task, "import", done, total, name)) };
+        report.failed.extend(failed);
+        report.cancelled |= cancelled;
+        Ok(import_result(lib, report))
+    })
+}
+
+// --- Favicons ---------------------------------------------------------------------------
+
+/// Page d'accueil d'un site : adresse finale (après redirections) et début du HTML, où se trouvent les liens d'icônes.
+fn fetch_page(agent: &ureq::Agent, site: &str) -> Result<(String, String), String> {
+    let response = agent.get(site).call().map_err(|_| "network".to_string())?;
+    let page = response.get_url().to_string();
+    let mut bytes = Vec::new();
+    // Les liens d'icônes sont dans l'en-tête de la page : inutile de lire plus
+    std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 512 * 1024), &mut bytes).map_err(|_| "network".to_string())?;
+    Ok((page, String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// Cherche l'icône d'un site : les liens de sa page d'accueil, puis les emplacements classiques. La première
+/// image lisible est gardée.
+fn fetch_favicon(agent: &ureq::Agent, site: &str) -> Result<ImportData, String> {
+    // Si la page ne répond pas, `/favicon.ico` peut quand même exister : on tente les emplacements classiques
+    let (page, html) = fetch_page(agent, site).unwrap_or_else(|_| (site.to_string(), String::new()));
+    let name = glypho_core::favicon::site_name(&page);
+    let mut last = "noFavicon".to_string();
+    for candidate in glypho_core::favicon::candidates(&html, &page).into_iter().take(6) {
+        match download(agent, &candidate.url) {
+            Ok(mut item) => match glypho_core::format::Format::detect(&item.bytes, std::path::Path::new(&item.name)) {
+                Some(format) => {
+                    item.name = format!("{name}.{}", format.extension());
+                    item.source = site.to_string();
+                    return Ok(item);
                 }
-                Err(code) => failed.push((if pick.name.is_empty() { pick.url.clone() } else { pick.name.clone() }, code)),
-            }
+                None => last = "badImage".to_string(),
+            },
+            Err(code) => last = code,
         }
     }
-    (items, failed)
+    Err(last)
+}
+
+/// Télécharge les favicons de sites (un nom de domaine ou une adresse par ligne) et les importe.
+#[tauri::command]
+async fn import_favicons(app: tauri::AppHandle, sites: Vec<String>, tags: Vec<String>) -> CmdResult<ImportResult> {
+    let sites: Vec<String> = sites.iter().flat_map(|text| glypho_core::favicon::sites_in_text(text)).collect();
+    if sites.is_empty() {
+        return Err(CmdError::new("noSite", ""));
+    }
+    blocking(move || {
+        begin_task(&app);
+        let downloaded = fetch_all(&app, "favicons", &sites, |agent, site| fetch_favicon(agent, site), |site| glypho_core::favicon::site_name(site));
+        import_downloaded(&app, "favicons", downloaded, &tags)
+    })
+    .await
 }
 
 /// Recherche d'icônes en ligne. `key` : clé de macOSicons (ignorée par les autres sources).
@@ -324,67 +466,64 @@ async fn online_search(app: tauri::AppHandle, source: String, query: String, key
 
 /// Importe les résultats choisis d'une recherche en ligne (auteur, licence et page d'origine compris).
 #[tauri::command]
-async fn import_online(state: State<'_, AppState>, picks: Vec<OnlinePick>, tags: Vec<String>) -> CmdResult<ImportResult> {
-    let (items, failed) = tauri::async_runtime::spawn_blocking(move || download_picks(picks)).await.map_err(|e| CmdError::new("io", e))?;
-    with_library(&state, |lib| {
-        let mut report = lib.import_data(items, &tags);
-        report.failed.extend(failed);
-        Ok(import_result(lib, report))
+async fn import_online(app: tauri::AppHandle, picks: Vec<OnlinePick>, tags: Vec<String>) -> CmdResult<ImportResult> {
+    blocking(move || {
+        begin_task(&app);
+        let downloaded = download_picks(&app, "import", picks);
+        import_downloaded(&app, "import", downloaded, &tags)
     })
+    .await
 }
 
 /// Importe des images depuis leurs adresses web (https://…/icone.svg). La source de chaque icône
 /// est remplie avec son adresse.
 #[tauri::command]
-async fn import_urls(state: State<'_, AppState>, urls: Vec<String>, tags: Vec<String>) -> CmdResult<ImportResult> {
+async fn import_urls(app: tauri::AppHandle, urls: Vec<String>, tags: Vec<String>) -> CmdResult<ImportResult> {
     let urls: Vec<String> = urls.iter().flat_map(|u| glypho_core::urls_in_text(u)).collect();
     if urls.is_empty() {
         return Err(CmdError::new("noUrl", ""));
     }
-    let (items, failed) = tauri::async_runtime::spawn_blocking(move || download_all(urls)).await.map_err(|e| CmdError::new("io", e))?;
-    with_library(&state, |lib| {
-        let mut report = lib.import_data(items, &tags);
-        report.failed.extend(failed);
-        Ok(import_result(lib, report))
+    blocking(move || {
+        begin_task(&app);
+        let downloaded = download_all(&app, "import", urls);
+        import_downloaded(&app, "import", downloaded, &tags)
     })
+    .await
 }
 
 /// Colle ce que contient le presse-papiers : fichiers du Finder, images, code SVG, ou adresses web.
 /// `name` : nom donné à une image collée sans nom (traduit par l'interface).
 #[tauri::command]
-async fn paste_icons(state: State<'_, AppState>, tags: Vec<String>, name: String) -> CmdResult<ImportResult> {
+async fn paste_icons(app: tauri::AppHandle, tags: Vec<String>, name: String) -> CmdResult<ImportResult> {
     let contents = clipboard::read();
-    if !contents.files.is_empty() {
-        let paths = expand_folders(contents.files);
-        return with_library(&state, |lib| {
-            let report = lib.import(&paths, &tags);
-            Ok(import_result(lib, report))
-        });
-    }
-    let (items, failed) = if !contents.images.is_empty() {
-        let items = contents.images.into_iter().map(|(file, bytes)| {
-            let ext = std::path::Path::new(&file).extension().and_then(|e| e.to_str()).unwrap_or("png").to_string();
-            ImportData { name: format!("{name}.{ext}"), bytes, source: String::new(), author: String::new(), license: String::new() }
-        });
-        (items.collect(), Vec::new())
-    } else {
-        let text = contents.text.unwrap_or_default();
-        let trimmed = text.trim();
-        if trimmed.starts_with('<') && trimmed.contains("<svg") {
-            (vec![ImportData { name: format!("{name}.svg"), bytes: trimmed.as_bytes().to_vec(), source: String::new(), author: String::new(), license: String::new() }], Vec::new())
-        } else {
-            let urls = glypho_core::urls_in_text(trimmed);
-            if urls.is_empty() {
-                return Err(CmdError::new("emptyClipboard", ""));
-            }
-            tauri::async_runtime::spawn_blocking(move || download_all(urls)).await.map_err(|e| CmdError::new("io", e))?
+    blocking(move || {
+        begin_task(&app);
+        if !contents.files.is_empty() {
+            let paths = expand_folders(contents.files);
+            return import_files(&app, &paths, &tags);
         }
-    };
-    with_library(&state, |lib| {
-        let mut report = lib.import_data(items, &tags);
-        report.failed.extend(failed);
-        Ok(import_result(lib, report))
+        let downloaded = if !contents.images.is_empty() {
+            let items = contents.images.into_iter().map(|(file, bytes)| {
+                let ext = std::path::Path::new(&file).extension().and_then(|e| e.to_str()).unwrap_or("png").to_string();
+                ImportData { name: format!("{name}.{ext}"), bytes, source: String::new(), author: String::new(), license: String::new() }
+            });
+            (items.collect(), Vec::new(), false)
+        } else {
+            let text = contents.text.unwrap_or_default();
+            let trimmed = text.trim();
+            if trimmed.starts_with('<') && trimmed.contains("<svg") {
+                (vec![ImportData { name: format!("{name}.svg"), bytes: trimmed.as_bytes().to_vec(), source: String::new(), author: String::new(), license: String::new() }], Vec::new(), false)
+            } else {
+                let urls = glypho_core::urls_in_text(trimmed);
+                if urls.is_empty() {
+                    return Err(CmdError::new("emptyClipboard", ""));
+                }
+                download_all(&app, "import", urls)
+            }
+        };
+        import_downloaded(&app, "import", downloaded, &tags)
     })
+    .await
 }
 
 /// Copie les icônes : fichiers (pour le Finder), PNG de 512 px et code SVG (pour Figma, Keynote…).
@@ -470,6 +609,42 @@ fn delete_icons(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Snaps
 #[tauri::command]
 fn update_icon_meta(state: State<'_, AppState>, id: String, patch: MetaPatch) -> CmdResult<Icon> {
     with_library(&state, |lib| Ok(lib.update_meta(&id, patch)?))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OptimizeResult {
+    report: OptimizeReport,
+    snapshot: Snapshot,
+}
+
+/// Allège les fichiers de ces icônes (images réduites à `max_side` pixels, PNG compactés, SVG nettoyés). Les
+/// originaux vont à la Corbeille.
+#[tauri::command]
+async fn optimize_icons(app: tauri::AppHandle, ids: Vec<String>, max_side: u32) -> CmdResult<OptimizeResult> {
+    blocking(move || {
+        begin_task(&app);
+        let state = app.state::<AppState>();
+        with_library(&state, |lib| {
+            let report = lib.optimize(
+                &ids,
+                max_side,
+                |path| trash::delete(path).map_err(std::io::Error::other),
+                |done, total, name| report(&app, "optimize", "import", done, total, name),
+            );
+            Ok(OptimizeResult { report, snapshot: lib.snapshot() })
+        })
+    })
+    .await
+}
+
+/// Applique les mêmes propriétés (auteur, licence, source, notes, date de création) à plusieurs icônes.
+#[tauri::command]
+fn update_icons_meta(state: State<'_, AppState>, ids: Vec<String>, patch: MetaPatch) -> CmdResult<Snapshot> {
+    with_library(&state, |lib| {
+        lib.update_meta_many(&ids, &patch)?;
+        Ok(lib.snapshot())
+    })
 }
 
 #[tauri::command]
@@ -760,7 +935,7 @@ pub fn run() {
             std::fs::create_dir_all(&thumbs_dir)?;
             let settings = Settings::load(&config_dir);
             let lang = settings.language.clone().unwrap_or_else(settings::system_language);
-            app.manage(AppState { library: Mutex::new(None), settings: Mutex::new(settings), config_dir, thumbs_dir });
+            app.manage(AppState { library: Mutex::new(None), settings: Mutex::new(settings), config_dir, thumbs_dir, cancel: AtomicBool::new(false) });
 
             menu::install(app.handle(), &lang)?;
             // Chaque commande de menu est transmise à l'interface, qui sait quoi faire
@@ -784,6 +959,8 @@ pub fn run() {
             rescan_library,
             import_icons,
             import_urls,
+            import_favicons,
+            cancel_task,
             online_search,
             import_online,
             paste_icons,
@@ -793,6 +970,8 @@ pub fn run() {
             rename_icon,
             delete_icons,
             update_icon_meta,
+            update_icons_meta,
+            optimize_icons,
             set_icon_tag,
             create_tag,
             update_tag,

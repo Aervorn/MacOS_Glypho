@@ -18,6 +18,8 @@ struct Texts {
     file: &'static str,
     import: &'static str,
     import_url: &'static str,
+    favicons: &'static str,
+    optimize: &'static str,
     search_online: &'static str,
     export: &'static str,
     export_pack: &'static str,
@@ -61,6 +63,8 @@ const EN: Texts = Texts {
     file: "File",
     import: "Import Icons…",
     import_url: "Import from URL…",
+    favicons: "Download Favicons…",
+    optimize: "Optimize Icon Sizes…",
     search_online: "Search Icons Online…",
     export: "Export Selection…",
     export_pack: "Export as Pack…",
@@ -104,6 +108,8 @@ const FR: Texts = Texts {
     file: "Fichier",
     import: "Importer des icônes…",
     import_url: "Importer depuis une adresse…",
+    favicons: "Télécharger des favicons…",
+    optimize: "Optimiser la taille des icônes…",
     search_online: "Rechercher des icônes en ligne…",
     export: "Exporter la sélection…",
     export_pack: "Exporter en pack…",
@@ -159,12 +165,14 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<()> 
         .item(&item("import", t.import, Some("CmdOrCtrl+O"))?)
         .item(&item("search_online", t.search_online, Some("CmdOrCtrl+Alt+O"))?)
         .item(&item("import_url", t.import_url, Some("CmdOrCtrl+Shift+O"))?)
+        .item(&item("favicons", t.favicons, None)?)
         .item(&item("export", t.export, Some("CmdOrCtrl+E"))?)
         .item(&item("export_pack", t.export_pack, Some("CmdOrCtrl+Shift+E"))?)
         .separator()
         .item(&item("new_tag", t.new_tag, Some("CmdOrCtrl+Shift+N"))?)
         .item(&item("save_search", t.save_search, None)?)
         .item(&item("find_duplicates", t.find_duplicates, None)?)
+        .item(&item("optimize", t.optimize, None)?)
         // Le raccourci est global (réglable) : pas d'accélérateur propre au menu
         .item(&item("quick_search", t.quick_search, None)?)
         .separator()
