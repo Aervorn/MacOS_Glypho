@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! <dossier>/
-//!   Icons/                  fichiers d'icônes, avec des noms lisibles
+//!   Icons/                  fichiers d'icônes, avec des noms aléatoires
 //!   .glypho/
 //!     library.json          version du format
 //!     tags.json             tags, dans l'ordre de la barre latérale
@@ -12,7 +12,7 @@
 //!
 //! Le dossier peut être sur iCloud Drive ou un disque partagé. Un fichier ajouté à la main dans
 //! `Icons/` est repris à l'ouverture suivante (ou à [`Library::rescan`]) ; une icône dont le
-//! fichier a disparu est retirée.
+//! fichier a disparu est masquée, et sa fiche gardée pour son retour.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -84,7 +84,7 @@ impl Library {
                 continue;
             }
             // Un fichier abîmé (synchro interrompue…) est ignoré plutôt que de bloquer l'ouverture
-            if let Ok(icon) = std::fs::read(&path).map_err(Error::from).and_then(|b| Ok(serde_json::from_slice::<Icon>(&b)?)) {
+            if let Some(icon) = read_card(&path) {
                 icons.push(icon);
             }
         }
@@ -161,21 +161,42 @@ impl Library {
             on_disk.insert(name, meta);
         }
 
-        let mut changed = false;
-        // Icônes dont le fichier a disparu (ou en double sur le même fichier)
+        // Fichier absent : l'icône est masquée, mais sa fiche reste. La synchro peut livrer la fiche avant
+        // le fichier, et une icône remise depuis la Corbeille retrouve ainsi ses tags.
+        let before: HashSet<String> = self.icons.iter().map(|i| i.id.clone()).collect();
+        self.icons.retain(|icon| on_disk.contains_key(&icon.file));
+
+        // Fiches arrivées depuis l'ouverture (synchro, fichier revenu)
+        let loaded: HashSet<String> = self.icons.iter().map(|i| i.id.clone()).collect();
+        for entry in std::fs::read_dir(self.root.join(META_DIR).join("icons"))? {
+            let path = entry?.path();
+            let id = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            if path.extension().and_then(|e| e.to_str()) != Some("json") || loaded.contains(id) {
+                continue;
+            }
+            if let Some(icon) = read_card(&path) {
+                if on_disk.contains_key(&icon.file) {
+                    self.icons.push(icon);
+                }
+            }
+        }
+
+        // Deux fiches pour un même fichier : la plus ancienne l'emporte. L'autre n'est supprimée que si
+        // elle est vierge (créée automatiquement parce que le fichier est arrivé avant sa fiche).
+        self.icons.sort_by(|a, b| a.imported.cmp(&b.imported).then_with(|| a.name.cmp(&b.name)));
         let mut seen = HashSet::new();
-        let mut removed = Vec::new();
+        let mut extra = Vec::new();
         self.icons.retain(|icon| {
-            let keep = on_disk.contains_key(&icon.file) && seen.insert(icon.file.clone());
+            let keep = seen.insert(icon.file.clone());
             if !keep {
-                removed.push(icon.id.clone());
+                extra.push(icon.clone());
             }
             keep
         });
-        for id in removed {
-            changed = true;
-            let _ = std::fs::remove_file(self.meta_path(&id));
+        for icon in extra.iter().filter(|i| is_blank(i)) {
+            let _ = std::fs::remove_file(self.meta_path(&icon.id));
         }
+        let mut changed = before.len() != self.icons.len() || self.icons.iter().any(|i| !before.contains(&i.id));
 
         // Fichiers modifiés hors de Glypho : informations relues
         for i in 0..self.icons.len() {
@@ -735,6 +756,19 @@ impl Library {
 }
 
 /// Contenu et format du fichier d'une icône, dans le dossier `Icons/`.
+/// Lit une fiche. Une copie de conflit (« <id> 2.json ») est ignorée : la prendre pour l'originale
+/// ferait écrire ou supprimer la mauvaise fiche.
+fn read_card(path: &Path) -> Option<Icon> {
+    let icon: Icon = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    (path.file_stem()?.to_str()? == icon.id).then_some(icon)
+}
+
+/// Fiche à laquelle l'utilisateur n'a rien ajouté.
+fn is_blank(icon: &Icon) -> bool {
+    let stem = Path::new(&icon.file).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    icon.name == stem && icon.tags.is_empty() && !icon.favorite && [&icon.author, &icon.license, &icon.source, &icon.notes].iter().all(|v| v.is_empty())
+}
+
 fn read_file(dir: &Path, icon: &Icon) -> Result<(Vec<u8>, Format)> {
     let path = dir.join(&icon.file);
     let bytes = std::fs::read(&path)?;
@@ -1216,5 +1250,75 @@ mod tests {
         let ids: Vec<String> = lib.icons.iter().map(|i| i.id.clone()).collect();
         let report = lib.optimize(&ids, 512, |_| Ok(()), |_, _, _| false);
         assert!(report.cancelled);
+    }
+
+    /// Prépare un second dossier qui a reçu les fiches et les tags, mais pas encore le fichier de l'icône.
+    fn half_synced() -> (tempfile::TempDir, tempfile::TempDir, Icon, PathBuf) {
+        let (lib_dir, src, mut lib) = setup();
+        let id = lib.import(&[src.path().join("star.svg")], &[]).added[0].clone();
+        let tag = lib.create_tag("Logos", "#ff0000", "").unwrap();
+        lib.set_tag(std::slice::from_ref(&id), &tag.id, true).unwrap();
+        lib.rename(&id, "Mon étoile").unwrap();
+        let icon = lib.icon(&id).unwrap().clone();
+
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(other.path().join(".glypho/icons")).unwrap();
+        std::fs::create_dir_all(other.path().join("Icons")).unwrap();
+        for f in ["library.json".to_string(), "tags.json".to_string(), format!("icons/{id}.json")] {
+            std::fs::copy(lib_dir.path().join(".glypho").join(&f), other.path().join(".glypho").join(&f)).unwrap();
+        }
+        let original = lib_dir.path().join("Icons").join(&icon.file);
+        let keep = src.path().join(&icon.file);
+        std::fs::copy(original, &keep).unwrap();
+        (other, src, icon, keep)
+    }
+
+    #[test]
+    fn a_card_waits_for_its_file() {
+        let (other, _src, icon, file) = half_synced();
+        let mut lib = Library::open(other.path()).unwrap();
+        let card = other.path().join(".glypho/icons").join(format!("{}.json", icon.id));
+        assert!(card.exists(), "la fiche a été supprimée avant l'arrivée du fichier");
+        std::fs::copy(file, other.path().join("Icons").join(&icon.file)).unwrap();
+        lib.rescan().unwrap();
+        let back = &lib.snapshot().icons[0];
+        assert_eq!((&back.id, &back.name, &back.tags), (&icon.id, &icon.name, &icon.tags));
+    }
+
+    #[test]
+    fn a_card_arriving_after_its_file_wins() {
+        let (other, _src, icon, file) = half_synced();
+        let card = other.path().join(".glypho/icons").join(format!("{}.json", icon.id));
+        let later = std::fs::read(&card).unwrap();
+        std::fs::remove_file(&card).unwrap();
+        let mut lib = Library::open(other.path()).unwrap();
+        std::fs::copy(file, other.path().join("Icons").join(&icon.file)).unwrap();
+        lib.rescan().unwrap();
+        std::fs::write(&card, later).unwrap();
+        lib.rescan().unwrap();
+        let snap = lib.snapshot();
+        assert_eq!(snap.icons.len(), 1);
+        assert_eq!((&snap.icons[0].id, &snap.icons[0].name), (&icon.id, &icon.name));
+    }
+
+    #[test]
+    fn extra_cards_are_kept_quiet() {
+        let (lib_dir, src, mut lib) = setup();
+        let id = lib.import(&[src.path().join("star.svg")], &[]).added[0].clone();
+        let cards = lib_dir.path().join(".glypho/icons");
+        let card = cards.join(format!("{id}.json"));
+        // Copie de conflit d'une synchro, et seconde fiche annotée pour le même fichier
+        std::fs::copy(&card, cards.join(format!("{id} 2.json"))).unwrap();
+        let mut twin = lib.icon(&id).unwrap().clone();
+        twin.id = "twin".into();
+        twin.notes = "à garder".into();
+        twin.imported = "2999-01-01T00:00:00Z".into();
+        write_json(&cards.join("twin.json"), &twin).unwrap();
+
+        assert!(!lib.rescan().unwrap());
+        let reopened = Library::open(lib_dir.path()).unwrap().snapshot();
+        assert_eq!(reopened.icons.len(), 1);
+        assert_eq!(reopened.icons[0].id, id);
+        assert!(card.exists() && cards.join("twin.json").exists());
     }
 }
