@@ -226,6 +226,10 @@ Glypho checks for a new version at launch (or Glypho menu › **Check for Update
 
 ## 📝 Changelog
 
+### 0.2.1
+- Fixed the loss of tags and information with iCloud Drive: when an icon's file had not arrived yet, its tags, name and information were erased.
+- An icon deleted in the Finder and then put back gets its tags and information again.
+
 ### 0.2.0
 - Download the favicons of one or several websites (File › Download Favicons…, or the new header button).
 - New **Optimize Size** function (menu, header button and right-click): shrinks oversized images, recompresses PNGs and cleans up SVGs; originals go to the Trash.

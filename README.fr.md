@@ -226,6 +226,10 @@ Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Recherche
 
 ## 📝 Historique des versions
 
+### 0.2.1
+- Correction de la perte des tags et des informations avec iCloud Drive : quand le fichier d'une icône n'était pas encore arrivé, ses tags, son nom et ses informations étaient effacés.
+- Une icône supprimée dans le Finder puis remise en place retrouve ses tags et ses informations.
+
 ### 0.2.0
 - Téléchargement des favicons d'un ou plusieurs sites (Fichier › Télécharger des favicons…, ou le nouveau bouton de l'en-tête).
 - Nouvelle fonction **Optimiser la taille** (menu, bouton de l'en-tête et clic droit) : réduit les images trop grandes, recompresse les PNG et nettoie les SVG ; les originaux vont à la Corbeille.
