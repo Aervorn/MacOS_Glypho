@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { UpdateInfo } from "../api";
-import { notesFor, parseNotes } from "../notes";
+import { notesFor, parseNotes } from "aervorn-ui";
 import { Modal } from "./Dialogs";
 import dialogs from "./Dialogs.module.css";
 import styles from "./UpdateDialog.module.css";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Icon } from "./api";
 import { countViews, fold, formatBytes, matches, quickResults, visibleIcons } from "./library";
-import { notesFor, parseNotes } from "./notes";
+import { notesFor, parseNotes } from "aervorn-ui";
 import { fontStack, migrateTheme } from "./theme";
 import { shortcutFromEvent, shortcutText } from "./shortcut";
 import { dropOnTag, tagPaths, tagRows, tagScope } from "./tags";
