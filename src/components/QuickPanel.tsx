@@ -7,7 +7,7 @@ import { quickResults } from "../library";
 import { applyTheme, migrateTheme } from "../theme";
 import { setLang } from "../i18n";
 import { pixelated, thumbSrc, toneOf } from "./IconGrid";
-import Keys from "./Keys";
+import { Keys } from "aervorn-ui";
 import styles from "./QuickPanel.module.css";
 
 const COLUMNS = 6;

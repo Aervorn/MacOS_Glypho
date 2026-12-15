@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
+import { Toaster, showToast } from "aervorn-ui";
 import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Minimize2, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
 import { api, updatesEnabled, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
 import { countViews, formatBytes, sameView, searchView, visibleIcons, type View } from "./library";
@@ -85,7 +86,6 @@ export default function App() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const [upToDate, setUpToDate] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
   /** Tâche longue en cours (import, favicons, optimisation) : barre de progression plein écran */
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -98,12 +98,7 @@ export default function App() {
     [t],
   );
 
-  const notify = useCallback((message: string) => setToast(message), []);
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), Math.max(3200, toast.length * 60));
-    return () => window.clearTimeout(timer);
-  }, [toast]);
+  const notify = showToast;
 
   // --- Démarrage : réglages, bibliothèque, mise à jour ---
   useEffect(() => {
@@ -1272,11 +1267,7 @@ export default function App() {
           onClose={() => setPreview(null)}
         />
       )}
-      {toast && (
-        <div className={styles.toast} role="status">
-          {toast}
-        </div>
-      )}
+      <Toaster />
     </>
   );
 }

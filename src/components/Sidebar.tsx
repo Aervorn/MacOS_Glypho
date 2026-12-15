@@ -5,7 +5,7 @@ import { updatesEnabled, type Icon, type SavedSearch, type Tag } from "../api";
 import { FORMAT_GROUPS, sameView, type countViews, type View } from "../library";
 import { dropOnTag, tagRows, type TagDrop, type TagRow } from "../tags";
 import TagSymbol from "./TagSymbol";
-import Keys from "./Keys";
+import { Keys } from "aervorn-ui";
 import styles from "./Sidebar.module.css";
 
 /** Écran affiché à la place de la grille */
