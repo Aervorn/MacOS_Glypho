@@ -275,6 +275,9 @@ export function iconUrl(icon: Icon, size?: number): string {
   return `glypho://localhost/${encodeURIComponent(icon.id)}?${query}`;
 }
 
+/** Pas de recherche de mise à jour en développement : l'app lancée par `tauri dev` ne doit pas se faire remplacer par la release. */
+export const updatesEnabled = !import.meta.env.DEV;
+
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
   settings: () => invoke<Settings>("get_settings"),

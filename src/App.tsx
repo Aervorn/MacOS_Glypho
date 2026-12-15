@@ -4,7 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Minimize2, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
-import { api, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
+import { api, updatesEnabled, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
 import { countViews, formatBytes, sameView, searchView, visibleIcons, type View } from "./library";
 import { applyTheme, migrateTheme } from "./theme";
 import { initialLangChoice, setLang, type LangChoice } from "./i18n";
@@ -81,6 +81,9 @@ export default function App() {
   const [language, setLanguage] = useState<LangChoice>(initialLangChoice);
   const [showAbout, setShowAbout] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  // La fenêtre de mise à jour ne s'ouvre que sur demande ; au lancement, seule la barre latérale l'indique.
+  const [updateOpen, setUpdateOpen] = useState(false);
+  const [upToDate, setUpToDate] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -98,7 +101,7 @@ export default function App() {
   const notify = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 3200);
+    const timer = window.setTimeout(() => setToast(null), Math.max(3200, toast.length * 60));
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -150,7 +153,7 @@ export default function App() {
   useEffect(() => {
     if (!ready || !prefs.autoCheckUpdates) return;
     const timer = window.setTimeout(() => {
-      api.checkUpdate().then((u) => u && setUpdate(u)).catch(() => undefined); // silencieux : pas de réseau
+      if (updatesEnabled) api.checkUpdate().then((u) => { setUpdate(u); setUpToDate(!u); }).catch(() => undefined); // silencieux : pas de réseau
     }, 4000);
     return () => window.clearTimeout(timer);
     // vérification au lancement seulement
@@ -704,7 +707,7 @@ export default function App() {
     document.querySelector(`[data-icon-id="${CSS.escape(icon.id)}"]`)?.scrollIntoView({ block: "nearest" });
   };
 
-  const dialogOpen = !!(progress || menu || prompt || exportIds || screen || showAbout || update || preview);
+  const dialogOpen = !!(progress || menu || prompt || exportIds || screen || showAbout || updateOpen || preview);
 
   const handleMenu = (id: string) => {
     switch (id) {
@@ -721,7 +724,7 @@ export default function App() {
         if (snapshot) toggleSidebar();
         break;
       case "check_update":
-        void checkUpdateNow();
+        void checkUpdateNow(true);
         break;
       case "import":
         void importDialog();
@@ -878,23 +881,31 @@ export default function App() {
   }, []);
 
   // --- Mises à jour ---
-  const checkUpdateNow = async () => {
+  /** `announce` : recherche demandée par un menu ou les réglages, le résultat s'affiche ; sinon, seule la barre latérale change. */
+  const checkUpdateNow = async (announce = false) => {
+    if (!updatesEnabled) {
+      if (announce) notify(t("update.disabled"));
+      return;
+    }
     try {
       const u = await api.checkUpdate();
-      if (u) setUpdate(u);
-      else setPrompt({ kind: "info", title: t("update.checkTitle"), message: t("update.upToDate", { version: info?.version ?? "" }) });
+      setUpdate(u);
+      setUpToDate(!u);
+      if (u) {
+        if (announce) setUpdateOpen(true);
+      } else if (announce) notify(t("update.upToDate", { version: info?.version ?? "" }));
     } catch (e) {
-      setPrompt({ kind: "info", title: t("update.checkTitle"), message: t("update.error", { message: errorText(e) }) });
+      notify(t("update.error", { message: errorText(e) }));
     }
   };
 
   const installUpdate = async () => {
-    setUpdate(null);
+    setUpdateOpen(false);
     notify(t("update.installing"));
     try {
       await api.installUpdate(); // relance l'app en cas de succès
     } catch (e) {
-      setPrompt({ kind: "info", title: t("update.checkTitle"), message: t("update.error", { message: errorText(e) }) });
+      notify(t("update.error", { message: errorText(e) }));
     }
   };
 
@@ -948,7 +959,9 @@ export default function App() {
             onRevealLibrary={() => void run(api.reveal())}
             onStats={() => setScreen(screen === "stats" ? null : "stats")}
             onSettings={() => setScreen(screen === "settings" ? null : "settings")}
-            onCheckUpdate={() => void checkUpdateNow()}
+            updateVersion={update?.version ?? null}
+            upToDate={upToDate}
+            onCheckUpdate={() => (update ? setUpdateOpen(true) : void checkUpdateNow())}
           />}
           {screen === "settings" ? (
             <main className={styles.main}>
@@ -965,7 +978,7 @@ export default function App() {
                 stats={{ icons: icons.length, tags: tags.length }}
                 onChangeLibrary={() => void chooseLibrary()}
                 onRevealLibrary={() => void run(api.reveal())}
-                onCheckUpdate={() => void checkUpdateNow()}
+                onCheckUpdate={() => void checkUpdateNow(true)}
                 onClose={() => setScreen(null)}
               />
             </main>
@@ -1248,7 +1261,7 @@ export default function App() {
         />
       )}
       {showAbout && <AboutDialog version={info?.version ?? null} onClose={() => setShowAbout(false)} />}
-      {update && <UpdateDialog update={update} current={info?.version ?? null} onInstall={() => void installUpdate()} onClose={() => setUpdate(null)} />}
+      {update && updateOpen && <UpdateDialog update={update} current={info?.version ?? null} onInstall={() => void installUpdate()} onClose={() => setUpdateOpen(false)} />}
       {previewIcon && (
         <PreviewOverlay
           icon={previewIcon}

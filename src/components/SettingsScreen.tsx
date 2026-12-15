@@ -48,20 +48,22 @@ export default function SettingsScreen(p: Props) {
       </header>
       <div className={styles.body}>
         <div className={styles.columns}>
-          <Panel title={t("settings.section_general")} icon={Settings2} tint="var(--settings-blue)">
-            <GeneralSettings {...p} />
-          </Panel>
-          <Panel title={t("settings.section_library")} icon={Library} tint="var(--settings-purple)">
-            <LibrarySettings {...p} />
-          </Panel>
-        </div>
-        <div className={styles.columns}>
-          <Panel title={t("settings.section_quick")} icon={Search} tint="var(--settings-blue)">
-            <QuickSettings />
-          </Panel>
-          <Panel title={t("settings.section_updates")} icon={RefreshCw} tint="var(--settings-green)">
-            <UpdateSettings {...p} />
-          </Panel>
+          <div className={styles.column}>
+            <Panel title={t("settings.section_general")} icon={Settings2} tint="var(--settings-blue)">
+              <GeneralSettings {...p} />
+            </Panel>
+            <Panel title={t("settings.section_quick")} icon={Search} tint="var(--settings-blue)">
+              <QuickSettings />
+            </Panel>
+          </div>
+          <div className={styles.column}>
+            <Panel title={t("settings.section_library")} icon={Library} tint="var(--settings-purple)">
+              <LibrarySettings {...p} />
+            </Panel>
+            <Panel title={t("settings.section_updates")} icon={RefreshCw} tint="var(--settings-green)">
+              <UpdateSettings {...p} />
+            </Panel>
+          </div>
         </div>
       </div>
     </div>

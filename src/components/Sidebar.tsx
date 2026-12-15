@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChartColumn, ChevronDown, ChevronRight, Clock, FolderSearch, FolderOpen, FolderPlus, Hash, LayoutGrid, Plus, RefreshCw, Search, Settings, Star, X } from "lucide-react";
-import type { Icon, SavedSearch, Tag } from "../api";
+import { updatesEnabled, type Icon, type SavedSearch, type Tag } from "../api";
 import { FORMAT_GROUPS, sameView, type countViews, type View } from "../library";
 import { dropOnTag, tagRows, type TagDrop, type TagRow } from "../tags";
 import TagSymbol from "./TagSymbol";
@@ -42,6 +42,10 @@ interface Props {
   onRevealLibrary: () => void;
   onStats: () => void;
   onSettings: () => void;
+  /** Mise à jour trouvée (version), ou null. */
+  updateVersion: string | null;
+  /** Une recherche vient d'aboutir sans rien trouver. */
+  upToDate: boolean;
   onCheckUpdate: () => void;
 }
 
@@ -269,17 +273,35 @@ const Sidebar = forwardRef<HTMLInputElement, Props>(function Sidebar(p, searchRe
           <span className={styles.name}>{t("sidebar.settings")}</span>
           <Keys combo="⌘," />
         </button>
-        <button className={`${styles.row} ${styles.footerRow}`} onClick={p.onCheckUpdate} title={t("sidebar.checkUpdates")}>
-          <RefreshCw size={15} strokeWidth={1.75} />
-          <span className={styles.name}>{t("sidebar.version")}</span>
-          <span className={styles.count}>{p.version ?? ""}</span>
+        {!updatesEnabled ? (
+          <div className={`${styles.row} ${styles.footerRow}`}>
+            <RefreshCw size={15} strokeWidth={1.75} />
+            <span className={styles.name}>{t("sidebar.version")}</span>
+            {p.version && <span className={styles.count}>{p.version}</span>}
+          </div>
+        ) : (
+        <button
+          className={`${styles.row} ${styles.footerRow} ${p.updateVersion ? styles.update : ""}`}
+          onClick={p.onCheckUpdate}
+          title={p.version ? `${t("sidebar.version")} ${p.version}` : t("sidebar.checkUpdates")}
+        >
+          {p.updateVersion ? <i className={styles.updateDot} /> : <RefreshCw size={15} strokeWidth={1.75} />}
+          <span className={styles.name}>
+            {p.updateVersion
+              ? t("sidebar.updateAvailable", { version: p.updateVersion })
+              : p.upToDate
+                ? t("sidebar.upToDate")
+                : t("sidebar.update")}
+          </span>
+          {!p.updateVersion && p.version && <span className={styles.count}>{p.version}</span>}
         </button>
+        )}
         <button className={styles.summary} onClick={p.onRevealLibrary} title={t("sidebar.reveal")}>
           <span className={styles.summaryBadge}>Gl</span>
           <span className={styles.summaryText}>
-            <strong>{p.libraryName}</strong>
+            <strong>Glypho</strong>
             <span className={styles.detail}>
-              {t("sidebar.summaryIcons", { count: p.counts.all })} · {t("sidebar.summaryTags", { count: p.tags.length })}
+              {p.libraryName} · {t("sidebar.summaryIcons", { count: p.counts.all })}
             </span>
           </span>
         </button>

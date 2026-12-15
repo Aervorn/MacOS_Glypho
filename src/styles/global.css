@@ -100,7 +100,11 @@ textarea {
 .button.danger {
   border-color: transparent;
   background: var(--danger);
-  color: #ffffff;
+  color: var(--on-accent);
+}
+
+.button.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, black 8%, var(--danger));
 }
 
 .button.plain {

@@ -45,6 +45,13 @@
 }
 
 /* Panneau : une carte blanche (gris foncé en sombre) ; sa teinte ne colore que l'icône du titre */
+.column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 16px;
+}
+
 .panel {
   display: flex;
   flex-direction: column;

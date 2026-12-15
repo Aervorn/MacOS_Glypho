@@ -317,10 +317,27 @@
   color: var(--text);
 }
 
+/* Mise à jour disponible : la ligne prend la couleur du thème, avec un point */
+.update,
+.update:hover {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.updateDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .summary {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   margin-top: 8px;
   padding: 8px 10px;
   border: 1px solid var(--separator);
