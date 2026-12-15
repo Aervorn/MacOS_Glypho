@@ -96,7 +96,7 @@
 }
 
 .meta {
-  font-size: 9.5px;
+  font-size: var(--text-xs);
   font-weight: 600;
   letter-spacing: var(--label-tracking);
   color: var(--text-tertiary);

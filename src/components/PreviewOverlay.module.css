@@ -13,7 +13,7 @@
   flex-direction: column;
   width: min(720px, 92vw);
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--radius-container);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-menu);
 }
@@ -35,7 +35,7 @@
   display: flex;
   padding: 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   background: transparent;
   color: var(--text-tertiary);
 }

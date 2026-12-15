@@ -28,7 +28,7 @@
 
 .meta {
   flex: none;
-  font-size: 12.5px;
+  font-size: var(--text-m);
   color: var(--text-tertiary);
 }
 
