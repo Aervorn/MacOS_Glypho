@@ -226,6 +226,11 @@ Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Recherche
 
 ## 📝 Historique des versions
 
+### 0.3.0
+- Un **look commun** avec mes autres apps (Navloom, Nuvora, Flux, Vestora) : mêmes boutons, fenêtres, boîte À propos, menus et couleurs.
+- Les **Réglages** et le **pied de la barre latérale** suivent la même disposition que les autres apps.
+- **Mises à jour** : la ligne de la barre latérale affiche un point quand une nouvelle version existe, et les **notes de version** s'affichent dans la langue de l'app.
+
 ### 0.2.1
 - Correction de la perte des tags et des informations avec iCloud Drive : quand le fichier d'une icône n'était pas encore arrivé, ses tags, son nom et ses informations étaient effacés.
 - Une icône supprimée dans le Finder puis remise en place retrouve ses tags et ses informations.

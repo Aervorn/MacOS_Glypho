@@ -226,6 +226,11 @@ Glypho checks for a new version at launch (or Glypho menu › **Check for Update
 
 ## 📝 Changelog
 
+### 0.3.0
+- A **shared look** with my other apps (Navloom, Nuvora, Flux, Vestora): same buttons, windows, About box, menus and colors.
+- **Settings** and the **sidebar footer** follow the same layout as the other apps.
+- **Updates**: the sidebar row shows a dot when a new version exists, and **update notes** show in the language of the app.
+
 ### 0.2.1
 - Fixed the loss of tags and information with iCloud Drive: when an icon's file had not arrived yet, its tags, name and information were erased.
 - An icon deleted in the Finder and then put back gets its tags and information again.
