@@ -14,8 +14,10 @@
 //! `Icons/` est repris à l'ouverture suivante (ou à [`Library::rescan`]) ; une icône dont le
 //! fichier a disparu est masquée, et sa fiche gardée pour son retour.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +49,17 @@ pub struct Library {
     searches: Vec<SavedSearch>,
     /// Paires d'icônes semblables que l'utilisateur a gardées séparées.
     not_duplicates: HashSet<Pair>,
+    /// État de chaque JSON de `.glypho` quand Glypho l'a lu ou écrit : s'il diffère, un autre Mac l'a modifié
+    /// (synchro) et il faut le relire avant de le réécrire.
+    known: RefCell<HashMap<PathBuf, Stamp>>,
+}
+
+/// Date de modification et taille d'un fichier.
+type Stamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -57,6 +70,29 @@ struct DuplicatesFile {
 }
 
 impl Library {
+    /// Images déjà présentes dans `Icons/` alors que le dossier n'est pas une bibliothèque Glypho : un projet, par
+    /// exemple. [`Library::open`] les ajouterait et renommerait leurs fichiers ; l'app demande donc avant.
+    pub fn foreign_images(root: &Path) -> usize {
+        if root.join(META_DIR).join("library.json").exists() {
+            return 0;
+        }
+        let Ok(entries) = std::fs::read_dir(root.join(ICONS_DIR)) else { return 0 };
+        entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|path| {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                // Un nom aléatoire de Glypho : une bibliothèque dont la synchro n'est pas terminée
+                if stem.starts_with('.') || names::is_random_stem(stem) || !path.is_file() {
+                    return false;
+                }
+                let mut head = Vec::new();
+                let read = std::fs::File::open(path).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 4096), &mut head));
+                read.is_ok() && Format::detect(&head, path).is_some()
+            })
+            .count()
+    }
+
     /// Ouvre la bibliothèque du dossier, ou la crée si le dossier n'en contient pas encore.
     pub fn open(root: &Path) -> Result<Library> {
         if !root.is_dir() {
@@ -74,7 +110,15 @@ impl Library {
         } else {
             write_json(&info, &LibraryFile { format: FORMAT_VERSION, app: "Glypho".into() })?;
         }
+        let mut known = HashMap::new();
+        // L'état est relevé avant la lecture : un changement arrivé entre les deux sera relu plus tard
+        let mut remember = |path: &Path| {
+            if let Some(s) = stamp(path) {
+                known.insert(path.to_path_buf(), s);
+            }
+        };
         let tags_path = meta.join("tags.json");
+        remember(&tags_path);
         let tags: Vec<Tag> = if tags_path.exists() { serde_json::from_slice(&std::fs::read(&tags_path)?)? } else { Vec::new() };
 
         let mut icons = Vec::new();
@@ -83,6 +127,7 @@ impl Library {
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
+            remember(&path);
             // Un fichier abîmé (synchro interrompue…) est ignoré plutôt que de bloquer l'ouverture
             if let Some(icon) = read_card(&path) {
                 icons.push(icon);
@@ -90,6 +135,8 @@ impl Library {
         }
         icons.sort_by(|a, b| a.imported.cmp(&b.imported).then_with(|| a.name.cmp(&b.name)));
 
+        remember(&meta.join("duplicates.json"));
+        remember(&meta.join("searches.json"));
         // Fichier facultatif : abîmé ou absent, aucune paire n'est écartée
         let not_duplicates = std::fs::read(meta.join("duplicates.json"))
             .ok()
@@ -101,7 +148,7 @@ impl Library {
             .ok()
             .and_then(|b| serde_json::from_slice::<Vec<SavedSearch>>(&b).ok())
             .unwrap_or_default();
-        let mut library = Library { root: root.to_path_buf(), icons, tags, searches, not_duplicates };
+        let mut library = Library { root: root.to_path_buf(), icons, tags, searches, not_duplicates, known: RefCell::new(known) };
         library.rescan()?;
         library.fill_missing_analysis();
         // Les fichiers gardent un nom aléatoire (un échec, disque en lecture seule par exemple, n'empêche pas l'ouverture)
@@ -134,16 +181,77 @@ impl Library {
         self.icon(id).map(|i| self.icons_dir().join(&i.file))
     }
 
+    /// Icône à modifier, dans sa version la plus récente : la fiche est réécrite en entier ensuite.
     fn icon_mut(&mut self, id: &str) -> Result<&mut Icon> {
+        self.reload_card(id);
         self.icons.iter_mut().find(|i| i.id == id).ok_or_else(|| Error::IconNotFound(id.to_string()))
     }
 
     fn save_icon(&self, icon: &Icon) -> Result<()> {
-        write_json(&self.meta_path(&icon.id), icon)
+        self.write(&self.meta_path(&icon.id), icon)
     }
 
     fn save_tags(&self) -> Result<()> {
-        write_json(&self.root.join(META_DIR).join("tags.json"), &self.tags)
+        self.write(&self.file("tags.json"), &self.tags)
+    }
+
+    /// Fichier de `.glypho/`.
+    fn file(&self, name: &str) -> PathBuf {
+        self.root.join(META_DIR).join(name)
+    }
+
+    /// Écrit un JSON et retient son état.
+    fn write<T: Serialize>(&self, path: &Path, value: &T) -> Result<()> {
+        write_json(path, value)?;
+        if let Some(s) = stamp(path) {
+            self.known.borrow_mut().insert(path.to_path_buf(), s);
+        }
+        Ok(())
+    }
+
+    /// Contenu du JSON s'il a changé sans passer par cette bibliothèque (un autre Mac, par la synchro).
+    /// `None` : inchangé, absent, ou illisible pour l'instant (une synchro en cours : on réessaiera).
+    fn changed<T: serde::de::DeserializeOwned>(&self, path: &Path) -> Option<T> {
+        let now = stamp(path)?;
+        if self.known.borrow().get(path) == Some(&now) {
+            return None;
+        }
+        let value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        self.known.borrow_mut().insert(path.to_path_buf(), now);
+        Some(value)
+    }
+
+    /// Reprend la fiche d'une icône si un autre Mac l'a modifiée. Renvoie `true` si elle a changé.
+    fn reload_card(&mut self, id: &str) -> bool {
+        let Some(fresh) = self.changed::<Icon>(&self.meta_path(id)) else { return false };
+        // Copie de conflit (voir `read_card`)
+        if fresh.id != id {
+            return false;
+        }
+        match self.icons.iter_mut().find(|i| i.id == id) {
+            Some(icon) if *icon != fresh => {
+                *icon = fresh;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Reprend les tags, les collections et les paires écartées modifiés par un autre Mac.
+    fn reload_lists(&mut self) -> bool {
+        let mut changed = false;
+        if let Some(tags) = self.changed::<Vec<Tag>>(&self.file("tags.json")) {
+            changed |= tags != self.tags;
+            self.tags = tags;
+        }
+        if let Some(searches) = self.changed::<Vec<SavedSearch>>(&self.file("searches.json")) {
+            changed |= searches != self.searches;
+            self.searches = searches;
+        }
+        if let Some(file) = self.changed::<DuplicatesFile>(&self.file("duplicates.json")) {
+            self.not_duplicates = file.not_duplicates.into_iter().collect();
+        }
+        changed
     }
 
     /// Met la bibliothèque en accord avec le dossier `Icons/` : fichiers ajoutés à la main,
@@ -154,11 +262,18 @@ impl Library {
         for entry in std::fs::read_dir(&dir)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let meta = entry.metadata()?;
+            // Fichier disparu entre-temps (synchro en cours) : ignoré, pas une erreur
+            let Ok(meta) = entry.metadata() else { continue };
             if name.starts_with('.') || !meta.is_file() {
                 continue;
             }
             on_disk.insert(name, meta);
+        }
+
+        // Ce qu'un autre Mac a changé depuis : tags et fiches déjà chargées
+        let mut changed = self.reload_lists();
+        for id in self.icons.iter().map(|i| i.id.clone()).collect::<Vec<_>>() {
+            changed |= self.reload_card(&id);
         }
 
         // Fichier absent : l'icône est masquée, mais sa fiche reste. La synchro peut livrer la fiche avant
@@ -174,8 +289,12 @@ impl Library {
             if path.extension().and_then(|e| e.to_str()) != Some("json") || loaded.contains(id) {
                 continue;
             }
+            let state = stamp(&path);
             if let Some(icon) = read_card(&path) {
                 if on_disk.contains_key(&icon.file) {
+                    if let Some(s) = state {
+                        self.known.borrow_mut().insert(path, s);
+                    }
                     self.icons.push(icon);
                 }
             }
@@ -196,7 +315,7 @@ impl Library {
         for icon in extra.iter().filter(|i| is_blank(i)) {
             let _ = std::fs::remove_file(self.meta_path(&icon.id));
         }
-        let mut changed = before.len() != self.icons.len() || self.icons.iter().any(|i| !before.contains(&i.id));
+        changed |= before.len() != self.icons.len() || self.icons.iter().any(|i| !before.contains(&i.id));
 
         // Fichiers modifiés hors de Glypho : informations relues
         for i in 0..self.icons.len() {
@@ -325,7 +444,7 @@ impl Library {
                 let result = (|| -> Result<Option<Icon>> {
                     let source_meta = std::fs::metadata(source)?;
                     let mut info = info?;
-                    if !hashes.insert(info.sha256.clone()) {
+                    if hashes.contains(&info.sha256) {
                         return Ok(None);
                     }
                     let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
@@ -342,7 +461,9 @@ impl Library {
                     apply_meta(&mut icon, meta);
                     Ok(Some(icon))
                 })();
-                self.finish_import(result, &label, &mut report);
+                if let Some(sha256) = self.finish_import(result, &label, &mut report) {
+                    hashes.insert(sha256);
+                }
                 done += 1;
                 if !progress(done, total, &label) {
                     report.cancelled = true;
@@ -353,20 +474,26 @@ impl Library {
         report
     }
 
-    /// Range le résultat d'un fichier importé dans le bilan (et enregistre la fiche).
-    fn finish_import(&mut self, result: Result<Option<Icon>>, label: &str, report: &mut ImportReport) {
+    /// Range le résultat d'un fichier importé dans le bilan (et enregistre la fiche). Renvoie l'empreinte de
+    /// l'icône ajoutée : un fichier en échec ne doit pas faire passer le suivant, identique, pour un doublon.
+    fn finish_import(&mut self, result: Result<Option<Icon>>, label: &str, report: &mut ImportReport) -> Option<String> {
         match result {
             Ok(Some(icon)) => {
                 if let Err(e) = self.save_icon(&icon) {
-                    report.failed.push((label.to_string(), e.to_string()));
-                    return;
+                    // Notre copie, sans fiche, reviendrait plus tard sous un nom aléatoire ; l'original est intact
+                    let _ = std::fs::remove_file(self.icons_dir().join(&icon.file));
+                    report.failed.push((label.to_string(), e.code().to_string()));
+                    return None;
                 }
+                let sha256 = icon.info.sha256.clone();
                 report.added.push(icon.id.clone());
                 self.icons.push(icon);
+                return Some(sha256);
             }
             Ok(None) => report.duplicates.push(label.to_string()),
             Err(e) => report.failed.push((label.to_string(), e.code().to_string())),
         }
+        None
     }
 
     /// Importe des contenus sans fichier (adresse web, presse-papiers), avec les mêmes règles que
@@ -391,7 +518,7 @@ impl Library {
                 let result = (|| -> Result<Option<Icon>> {
                     let hint = Path::new(&item.name);
                     let mut info = info?;
-                    if !hashes.insert(info.sha256.clone()) {
+                    if hashes.contains(&info.sha256) {
                         return Ok(None);
                     }
                     let format = info.format.ok_or_else(|| Error::UnsupportedFormat(label.clone()))?;
@@ -408,7 +535,9 @@ impl Library {
                     apply_meta(&mut icon, embedded_meta(format, || Some(item.bytes.clone())));
                     Ok(Some(icon))
                 })();
-                self.finish_import(result, &label, &mut report);
+                if let Some(sha256) = self.finish_import(result, &label, &mut report) {
+                    hashes.insert(sha256);
+                }
                 done += 1;
                 if !progress(done, total, &label) {
                     report.cancelled = true;
@@ -497,17 +626,18 @@ impl Library {
         Ok(icon)
     }
 
-    /// Supprime les icônes : `discard` reçoit chaque fichier (l'app le met à la Corbeille).
-    pub fn delete(&mut self, ids: &[String], discard: impl Fn(&Path) -> std::io::Result<()>) -> Result<()> {
-        for id in ids {
-            let Some(path) = self.icon_path(id) else { continue };
-            if path.exists() {
-                discard(&path)?;
-            }
+    /// Supprime les icônes : `discard` reçoit tous les fichiers en une fois (l'app les met à la Corbeille). En cas
+    /// d'échec, seules les icônes dont le fichier est vraiment parti sont retirées.
+    pub fn delete(&mut self, ids: &[String], discard: impl Fn(&[PathBuf]) -> std::io::Result<()>) -> Result<()> {
+        let targets: Vec<(String, PathBuf)> = ids.iter().filter_map(|id| Some((id.clone(), self.icon_path(id)?))).collect();
+        let files: Vec<PathBuf> = targets.iter().map(|(_, p)| p.clone()).filter(|p| p.exists()).collect();
+        let result = if files.is_empty() { Ok(()) } else { discard(&files) };
+        let gone: HashSet<String> = targets.into_iter().filter(|(_, p)| !p.exists()).map(|(id, _)| id).collect();
+        for id in &gone {
             let _ = std::fs::remove_file(self.meta_path(id));
-            self.icons.retain(|i| &i.id != id);
         }
-        Ok(())
+        self.icons.retain(|i| !gone.contains(&i.id));
+        Ok(result?)
     }
 
     /// Groupes d'icônes identiques ou presque. `only` : ceux qui contiennent l'une de ces icônes.
@@ -523,6 +653,7 @@ impl Library {
 
     /// « Ce ne sont pas des doublons » : les icônes du groupe ne seront plus rapprochées entre elles.
     pub fn keep_apart(&mut self, ids: &[String]) -> Result<()> {
+        self.reload_lists();
         for (i, a) in ids.iter().enumerate() {
             for b in &ids[i + 1..] {
                 self.not_duplicates.insert(duplicates::pair(a, b));
@@ -533,13 +664,13 @@ impl Library {
         self.not_duplicates.retain(|(a, b)| known.contains(a.as_str()) && known.contains(b.as_str()));
         let mut pairs: Vec<Pair> = self.not_duplicates.iter().cloned().collect();
         pairs.sort();
-        write_json(&self.root.join(META_DIR).join("duplicates.json"), &DuplicatesFile { not_duplicates: pairs })
+        self.write(&self.file("duplicates.json"), &DuplicatesFile { not_duplicates: pairs })
     }
 
     /// Fusionne des doublons dans `keep` : elle reçoit les tags des autres, reste ou devient favorite si l'une
     /// l'était, et complète ses informations vides (auteur, licence, source, notes, date de création la plus
     /// ancienne). Les autres fichiers sont ensuite jetés par `discard` (la Corbeille).
-    pub fn merge(&mut self, keep: &str, others: &[String], discard: impl Fn(&Path) -> std::io::Result<()>) -> Result<Icon> {
+    pub fn merge(&mut self, keep: &str, others: &[String], discard: impl Fn(&[PathBuf]) -> std::io::Result<()>) -> Result<Icon> {
         let others: Vec<Icon> = others.iter().filter(|id| id.as_str() != keep).filter_map(|id| self.icon(id).cloned()).collect();
         let icon = self.icon_mut(keep)?;
         for other in &others {
@@ -564,6 +695,18 @@ impl Library {
         let icon = icon.clone();
         self.save_icon(&icon)?;
         let ids: Vec<String> = others.into_iter().map(|o| o.id).collect();
+        // Un tag illustré par une icône fusionnée prend celle qui reste
+        self.reload_lists();
+        let mut retagged = false;
+        for tag in &mut self.tags {
+            if tag.symbol.strip_prefix("icon:").is_some_and(|id| ids.iter().any(|i| i == id)) {
+                tag.symbol = format!("icon:{keep}");
+                retagged = true;
+            }
+        }
+        if retagged {
+            self.save_tags()?;
+        }
         self.delete(&ids, discard)?;
         Ok(icon)
     }
@@ -589,6 +732,7 @@ impl Library {
 
     /// Ajoute (`on`) ou retire le tag des icônes.
     pub fn set_tag(&mut self, ids: &[String], tag: &str, on: bool) -> Result<()> {
+        self.reload_lists();
         if !self.tags.iter().any(|t| t.id == tag) {
             return Err(Error::TagNotFound(tag.to_string()));
         }
@@ -615,6 +759,7 @@ impl Library {
             return Err(Error::EmptyName);
         }
         let tag = Tag { id: uuid::Uuid::new_v4().to_string(), name: name.to_string(), color: color.to_string(), symbol: symbol.trim().to_string(), parent: String::new() };
+        self.reload_lists();
         self.tags.push(tag.clone());
         self.save_tags()?;
         Ok(tag)
@@ -622,6 +767,7 @@ impl Library {
 
     /// Change ce qui est donné (`None` : inchangé). `symbol` vide : plus de symbole.
     pub fn update_tag(&mut self, id: &str, name: Option<&str>, color: Option<&str>, symbol: Option<&str>) -> Result<Tag> {
+        self.reload_lists();
         let tag = self.tags.iter_mut().find(|t| t.id == id).ok_or_else(|| Error::TagNotFound(id.to_string()))?;
         if let Some(name) = name {
             let name = name.trim();
@@ -643,6 +789,7 @@ impl Library {
 
     /// Supprime le tag (les icônes restent dans la bibliothèque). Ses sous-tags prennent sa place.
     pub fn delete_tag(&mut self, id: &str) -> Result<()> {
+        self.reload_lists();
         if let Some(position) = self.tags.iter().position(|t| t.id == id) {
             let removed = self.tags.remove(position);
             // Les sous-tags rangés avant lui dans le fichier ne comptent plus dans sa position
@@ -680,6 +827,7 @@ impl Library {
     /// Range le tag sous `parent` (`None` : premier niveau), juste avant `before` ; sans `before` (ou s'il
     /// n'est pas du même parent), à la suite des autres.
     pub fn move_tag(&mut self, id: &str, parent: Option<&str>, before: Option<&str>) -> Result<()> {
+        self.reload_lists();
         let from = self.tags.iter().position(|t| t.id == id).ok_or_else(|| Error::TagNotFound(id.to_string()))?;
         let parent = parent.unwrap_or("");
         if !parent.is_empty() {
@@ -722,6 +870,7 @@ impl Library {
             view: view.to_string(),
             value: value.to_string(),
         };
+        self.reload_lists();
         self.searches.push(search.clone());
         self.save_searches()?;
         Ok(search)
@@ -732,6 +881,7 @@ impl Library {
         if name.is_empty() {
             return Err(Error::EmptyName);
         }
+        self.reload_lists();
         let search = self.searches.iter_mut().find(|s| s.id == id).ok_or_else(|| Error::SearchNotFound(id.to_string()))?;
         search.name = name.to_string();
         search.query = query.trim().to_string();
@@ -740,12 +890,13 @@ impl Library {
 
     /// Retire la collection ; les icônes ne sont pas touchées.
     pub fn delete_search(&mut self, id: &str) -> Result<()> {
+        self.reload_lists();
         self.searches.retain(|s| s.id != id);
         self.save_searches()
     }
 
     fn save_searches(&self) -> Result<()> {
-        write_json(&self.root.join(META_DIR).join("searches.json"), &self.searches)
+        self.write(&self.file("searches.json"), &self.searches)
     }
 
     /// Contenu et format du fichier d'une icône.
@@ -755,7 +906,6 @@ impl Library {
     }
 }
 
-/// Contenu et format du fichier d'une icône, dans le dossier `Icons/`.
 /// Lit une fiche. Une copie de conflit (« <id> 2.json ») est ignorée : la prendre pour l'originale
 /// ferait écrire ou supprimer la mauvaise fiche.
 fn read_card(path: &Path) -> Option<Icon> {
@@ -769,6 +919,7 @@ fn is_blank(icon: &Icon) -> bool {
     icon.name == stem && icon.tags.is_empty() && !icon.favorite && [&icon.author, &icon.license, &icon.source, &icon.notes].iter().all(|v| v.is_empty())
 }
 
+/// Contenu et format du fichier d'une icône, dans le dossier `Icons/`.
 fn read_file(dir: &Path, icon: &Icon) -> Result<(Vec<u8>, Format)> {
     let path = dir.join(&icon.file);
     let bytes = std::fs::read(&path)?;
@@ -777,11 +928,12 @@ fn read_file(dir: &Path, icon: &Icon) -> Result<(Vec<u8>, Format)> {
 }
 
 /// Applique `job` à chaque élément, en parallèle, et rend les résultats dans l'ordre.
-fn parallel<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> R + Sync) -> Vec<R> {
+/// Un fichier qui ferait paniquer un décodeur est rendu comme illisible, sans interrompre les autres.
+fn parallel<T: Sync, R: Send>(items: &[T], job: impl Fn(&T) -> Result<R> + Sync) -> Vec<Result<R>> {
     std::thread::scope(|scope| {
         let job = &job;
         let handles: Vec<_> = items.iter().map(|item| scope.spawn(move || job(item))).collect();
-        handles.into_iter().map(|h| h.join().expect("analysis thread panicked")).collect()
+        handles.into_iter().map(|h| h.join().unwrap_or_else(|_| Err(Error::Decode("decoder failure".into())))).collect()
     })
 }
 
@@ -892,6 +1044,11 @@ mod tests {
         (lib_dir, src, lib)
     }
 
+    /// « Corbeille » des tests.
+    fn remove_all(files: &[PathBuf]) -> std::io::Result<()> {
+        files.iter().try_for_each(std::fs::remove_file)
+    }
+
     #[test]
     fn svg_metadata_fills_the_card_without_replacing_the_source() {
         let (_lib_dir, src, mut lib) = setup();
@@ -998,7 +1155,7 @@ mod tests {
         let tag = lib.create_tag("Étoiles", "yellow", "").unwrap();
         lib.set_tag(std::slice::from_ref(&star), &tag.id, true).unwrap();
         lib.update_meta(&star, MetaPatch { author: Some("Jane".into()), favorite: Some(true), ..Default::default() }).unwrap();
-        let kept = lib.merge(&big_id, std::slice::from_ref(&star), |p| std::fs::remove_file(p)).unwrap();
+        let kept = lib.merge(&big_id, std::slice::from_ref(&star), remove_all).unwrap();
         assert_eq!(kept.tags, [tag.id.clone()]);
         assert!(kept.favorite);
         assert_eq!(kept.author, "Jane");
@@ -1134,7 +1291,7 @@ mod tests {
         assert_eq!(icon.author, "Jane");
         assert_eq!(icon.license, "MIT");
 
-        lib.delete(&report.added[..1], |p| std::fs::remove_file(p)).unwrap();
+        lib.delete(&report.added[..1], remove_all).unwrap();
         assert_eq!(lib.snapshot().icons.len(), 1);
     }
 
@@ -1320,5 +1477,89 @@ mod tests {
         assert_eq!(reopened.icons.len(), 1);
         assert_eq!(reopened.icons[0].id, id);
         assert!(card.exists() && cards.join("twin.json").exists());
+    }
+    #[test]
+    fn changes_made_on_another_mac_are_kept() {
+        // Deux bibliothèques ouvertes sur le même dossier : deux Mac qui partagent iCloud Drive
+        let (dir, src, mut here) = setup();
+        let ids = here.import(&[src.path().join("star.svg"), src.path().join("red.png")], &[]).added;
+        let old = here.create_tag("Ancien", "blue", "").unwrap();
+        let mut there = Library::open(dir.path()).unwrap();
+
+        let logos = there.create_tag("Logos", "red", "").unwrap();
+        there.set_tag(&ids[..1], &logos.id, true).unwrap();
+        there.rename(&ids[1], "Carré rouge").unwrap();
+
+        // Au retour dans la fenêtre, les changements de l'autre Mac apparaissent
+        assert!(here.rescan().unwrap());
+        assert_eq!(here.icon(&ids[0]).unwrap().tags, [logos.id.clone()]);
+        assert_eq!(here.icon(&ids[1]).unwrap().name, "Carré rouge");
+        assert!(!here.rescan().unwrap(), "rien de nouveau");
+
+        // Même sans relecture, modifier ici n'efface pas ce qui a été fait là-bas
+        there.update_meta(&ids[0], MetaPatch { author: Some("Ada Lovelace".into()), ..Default::default() }).unwrap();
+        there.create_tag("Bleus", "blue", "").unwrap();
+        here.update_meta(&ids[0], MetaPatch { license: Some("MIT".into()), ..Default::default() }).unwrap();
+        here.update_tag(&old.id, Some("Archives"), None, None).unwrap();
+        let after = Library::open(dir.path()).unwrap().snapshot();
+        let star = after.icons.iter().find(|i| i.id == ids[0]).unwrap();
+        assert_eq!((star.author.as_str(), star.license.as_str()), ("Ada Lovelace", "MIT"));
+        assert_eq!(after.tags.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Archives", "Logos", "Bleus"]);
+    }
+
+    #[test]
+    fn a_half_failed_deletion_only_removes_what_is_gone() {
+        let (_dir, src, mut lib) = setup();
+        let ids = lib.import(&[src.path().join("star.svg"), src.path().join("red.png")], &[]).added;
+        let result = lib.delete(&ids, |files| {
+            assert_eq!(files.len(), 2, "toute la sélection en une fois");
+            std::fs::remove_file(&files[0])?;
+            Err(std::io::Error::other("corbeille indisponible"))
+        });
+        assert!(result.is_err());
+        assert_eq!(lib.snapshot().icons.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), ids[1..]);
+    }
+
+    #[test]
+    fn a_failed_import_leaves_nothing_behind() {
+        let (dir, src, mut lib) = setup();
+        // Dossier des fiches impossible à écrire : un fichier à sa place
+        let cards = dir.path().join(".glypho/icons");
+        std::fs::remove_dir_all(&cards).unwrap();
+        std::fs::write(&cards, "").unwrap();
+        std::fs::copy(src.path().join("star.svg"), src.path().join("same.svg")).unwrap();
+        let report = lib.import(&[src.path().join("star.svg"), src.path().join("same.svg")], &[]);
+        assert!(report.added.is_empty() && report.duplicates.is_empty(), "{report:?}");
+        assert!(report.failed.iter().all(|(_, code)| code == "io") && report.failed.len() == 2);
+        assert_eq!(std::fs::read_dir(dir.path().join("Icons")).unwrap().count(), 0);
+        assert!(src.path().join("star.svg").exists());
+    }
+
+    #[test]
+    fn merging_the_icon_of_a_tag_keeps_its_symbol() {
+        let (_dir, src, mut lib) = setup();
+        let ids = lib.import(&[src.path().join("star.svg"), src.path().join("red.png")], &[]).added;
+        let tag = lib.create_tag("Étoiles", "yellow", &format!("icon:{}", ids[0])).unwrap();
+        lib.merge(&ids[1], &ids[..1], remove_all).unwrap();
+        assert_eq!(lib.snapshot().tags.iter().find(|t| t.id == tag.id).unwrap().symbol, format!("icon:{}", ids[1]));
+    }
+    #[test]
+    fn images_of_another_project_are_noticed_before_opening() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Library::foreign_images(dir.path()), 0, "dossier vide");
+        let icons = dir.path().join("Icons");
+        std::fs::create_dir(&icons).unwrap();
+        std::fs::write(icons.join("home.svg"), STAR).unwrap();
+        std::fs::write(icons.join("logo"), red_png(4, 4)).unwrap();
+        std::fs::write(icons.join("index.ts"), "export {}").unwrap();
+        std::fs::write(icons.join(".DS_Store"), "").unwrap();
+        // Fichier d'une bibliothèque Glypho dont les fiches ne sont pas encore arrivées
+        std::fs::write(icons.join("0123456789ab.svg"), STAR).unwrap();
+        assert_eq!(Library::foreign_images(dir.path()), 2);
+        assert!(icons.join("home.svg").exists() && !dir.path().join(".glypho").exists(), "rien n'est modifié");
+        // Une fois la bibliothèque créée, plus rien à demander
+        Library::open(dir.path()).unwrap();
+        std::fs::write(icons.join("ajout.svg"), STAR).unwrap();
+        assert_eq!(Library::foreign_images(dir.path()), 0);
     }
 }

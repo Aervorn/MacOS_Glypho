@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Fusionné par Tauri avec l'Info.plist généré ; intégré aussi au binaire de `tauri dev` (tauri-codegen). -->
+<plist version="1.0">
+<dict>
+	<!-- Langues de l'app : sans elles, macOS affiche en anglais les fenêtres qu'il fournit (choix d'un dossier…). -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>fr</string>
+	</array>
+</dict>
+</plist>

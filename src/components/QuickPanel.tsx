@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Search } from "lucide-react";
-import { api, isCmdError, type HandoffFormat, type Icon, type Prefs, type Snapshot } from "../api";
+import { api, type HandoffFormat, type Icon, type Prefs, type Snapshot } from "../api";
+import { errorMessage } from "../errors";
 import { quickResults } from "../library";
 import { applyTheme, migrateTheme } from "../theme";
 import { setLang } from "../i18n";
@@ -45,7 +46,7 @@ export default function QuickPanel() {
   const results = useMemo(() => (snapshot ? quickResults(snapshot.icons, snapshot.tags, query) : []), [snapshot, query]);
   const current: Icon | undefined = results[Math.min(index, results.length - 1)];
 
-  const fail = (e: unknown) => setError(isCmdError(e) ? t("errors.unknown", { message: e.message }) : String(e));
+  const fail = (e: unknown) => setError(errorMessage(e, t));
 
   /** À chaque ouverture : réglages, langue, apparence et bibliothèque peuvent avoir changé */
   const refresh = useCallback(async () => {

@@ -147,7 +147,7 @@ const Sidebar = forwardRef<HTMLInputElement, Props>(function Sidebar(p, searchRe
           "data-tag-id": tag.id,
           className: `${nested ? styles.nested : ""} ${over === "inside" ? styles.dropInside : ""} ${drag?.active && drag.id === tag.id ? styles.dragged : ""}`,
           onPointerDown: (e) => {
-            if (e.button === 0) setDrag({ id: tag.id, startX: e.clientX, startY: e.clientY, active: false, over: null, drop: null });
+            if (e.button === 0 && !e.ctrlKey) setDrag({ id: tag.id, startX: e.clientX, startY: e.clientY, active: false, over: null, drop: null });
           },
         })}
         {hasChildren && (

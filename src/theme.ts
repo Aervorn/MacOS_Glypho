@@ -1,6 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-/** Apparence : claire, sombre ou automatique (suit macOS, y compris le changement en cours de journée). */
+/** Apparence : système (suit macOS, y compris le changement en cours de journée), claire ou sombre. */
 export type Appearance = "system" | "light" | "dark";
 /** Thèmes de couleur, les mêmes que Nuvora. */
 export type Theme = "system" | "aurora" | "ocean" | "forest" | "sunset" | "rose" | "graphite";

@@ -79,7 +79,8 @@ struct Svg {
 /// Réécrit une icône en SVG simple. `prefix` préfixe tous ses identifiants (dégradés, masques…).
 fn simple_svg(icon: &PackIcon, prefix: &str) -> Result<Svg> {
     if icon.format == Format::Svg {
-        let tree = usvg::Tree::from_data(&icon.bytes, &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|e| Error::Decode(e.to_string()))?;
+        // Avec les polices du Mac : sans elles, le texte d'un logo disparaîtrait
+        let tree = format::parse_svg(&icon.bytes)?;
         let options = usvg::WriteOptions {
             id_prefix: Some(prefix.to_string()),
             coordinates_precision: 3,
@@ -522,5 +523,13 @@ mod tests {
         assert!(dir.path().join("Mes icônes/mes-icones.svg").exists());
         assert!(dir.path().join("Mes icônes/Mes icônes.xcassets/Contents.json").exists());
         assert!(dir.path().join("Mes icônes/react/index.ts").exists());
+    }
+
+    #[test]
+    fn text_becomes_paths() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 20"><text x="0" y="15" font-family="sans-serif" font-size="16">Abc</text></svg>"##;
+        let icon = PackIcon { name: "Texte".into(), bytes: svg.to_vec(), format: Format::Svg };
+        let inner = simple_svg(&icon, "t-").unwrap().inner;
+        assert!(inner.contains("<path"), "{inner}");
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, Download, ExternalLink, FolderSearch, Plus, Star, Trash2, X } from "lucide-react";
 import { iconUrl, type Icon, type MetaPatch, type PreviewBg, type Tag } from "../api";
@@ -74,7 +74,8 @@ function BackgroundSwitch({ value, onChange }: { value: PreviewBg; onChange: (bg
   );
 }
 
-/** Champ modifiable, enregistré quand il perd le focus (ou avec Entrée pour une ligne). */
+/** Champ modifiable, enregistré quand il perd le focus (ou avec Entrée pour une ligne), et aussi quand il disparaît :
+ * cliquer sur une autre icône remplace le panneau avant que le champ ait pu perdre le focus. */
 function Field({
   label,
   value,
@@ -82,6 +83,7 @@ function Field({
   multiline,
   type = "text",
   list,
+  required,
   onCommit,
   after,
 }: {
@@ -91,14 +93,27 @@ function Field({
   multiline?: boolean;
   type?: string;
   list?: string;
+  /** Vidé, le champ reprend sa valeur */
+  required?: boolean;
   onCommit: (v: string) => void;
   after?: React.ReactNode;
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
+  /** Dernière valeur envoyée, pour ne pas l'envoyer deux fois si le champ disparaît juste après */
+  const sent = useRef<string | null>(null);
   const commit = () => {
-    if (draft.trim() !== value) onCommit(draft);
+    const next = draft.trim();
+    if (next === value) return;
+    if (required && !next) return setDraft(value);
+    sent.current = next;
+    onCommit(next);
   };
+  const leave = useRef(() => undefined as void);
+  leave.current = () => {
+    if (draft.trim() !== sent.current) commit();
+  };
+  useEffect(() => () => leave.current(), []);
   return (
     <label className={styles.field}>
       <span className={styles.fieldLabel}>{label}</span>
@@ -192,7 +207,8 @@ function Single(p: Props & { icon: Icon }) {
       <Field
         label={t("inspector.name")}
         value={icon.name}
-        onCommit={(v) => v.trim() && p.onRename(icon, v)}
+        required
+        onCommit={(v) => p.onRename(icon, v)}
         after={
           <button
             type="button"
@@ -336,7 +352,7 @@ function Multiple(p: Props) {
           <Download size={15} />
           {t("menu.exportCount", { count: ids.length })}
         </button>
-        <button onClick={() => p.icons.forEach((i) => p.onMeta(i, { favorite: true }))}>
+        <button onClick={() => p.onMetaMany(ids, { favorite: true })}>
           <Check size={15} />
           {t("menu.favoriteAll")}
         </button>

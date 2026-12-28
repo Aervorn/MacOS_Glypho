@@ -5,8 +5,11 @@
 //!   cache dans `~/Library/Caches/io.github.aervorn.glypho/thumbs/`.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
+use std::path::Path;
 
 use glypho_core::format::{self, Format};
+use glypho_core::model::Icon;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::Manager;
 
@@ -15,6 +18,28 @@ use crate::AppState;
 /// Taille des aperçus quand l'interface n'en demande pas.
 const DEFAULT_SIZE: u32 = 512;
 const MAX_SIZE: u32 = 2048;
+/// À changer quand le rendu change : les vignettes d'avant sont alors refaites (« 2 » : sens des photos).
+const VERSION: &str = "2";
+
+/// Début du nom des vignettes d'une icône, pour la version actuelle de son fichier.
+fn prefix(id: &str, modified_ms: i64) -> String {
+    format!("{VERSION}-{id}-{modified_ms}")
+}
+
+/// Retire du cache les vignettes des icônes supprimées ou modifiées depuis, en arrière-plan.
+pub fn clean(dir: &Path, icons: &[Icon]) {
+    let current: HashSet<String> = icons.iter().map(|i| prefix(&i.id, i.info.modified_ms)).collect();
+    let dir = dir.to_path_buf();
+    std::thread::spawn(move || {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let used = name.strip_suffix(".png").and_then(|n| n.rsplit_once('-')).is_some_and(|(start, _size)| current.contains(start));
+            if !used {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    });
+}
 
 pub fn serve(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     match render(app, request) {
@@ -40,7 +65,7 @@ fn render(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Result<(Vec<u8>
     let state = app.state::<AppState>();
     // Lecture sous verrou (rapide), rendu ensuite
     let (bytes, format, modified) = {
-        let guard = state.library.lock().unwrap();
+        let guard = crate::lock(&state.library);
         let library = guard.as_ref().ok_or(StatusCode::NOT_FOUND)?;
         let icon = library.icon(&id).ok_or(StatusCode::NOT_FOUND)?;
         let modified = icon.info.modified_ms;
@@ -52,7 +77,7 @@ fn render(app: &tauri::AppHandle, request: &Request<Vec<u8>>) -> Result<(Vec<u8>
         return Ok((bytes, format.mime()));
     }
     let size = size.unwrap_or(DEFAULT_SIZE);
-    let cached = state.thumbs_dir.join(format!("{id}-{modified}-{size}.png"));
+    let cached = state.thumbs_dir.join(format!("{}-{size}.png", prefix(&id, modified)));
     if let Ok(data) = std::fs::read(&cached) {
         return Ok((data, "image/png"));
     }

@@ -157,7 +157,7 @@ CHANGES_EN="$CHANGES_EN" CHANGES_FR="$CHANGES_FR" python3 - "$VERSION" "$REPO" "
 import json, os, sys, datetime
 version, repo, sig_path = sys.argv[1:4]
 signature = open(sig_path).read().strip()
-# Les deux langues ; l'app affiche la section de la langue choisie (src/notes.ts)
+# Les deux langues ; l'app affiche la section de la langue choisie (UpdateNotes, aervorn-ui)
 notes = f"<!-- lang:en -->\n{os.environ['CHANGES_EN'].strip()}\n<!-- lang:fr -->\n{os.environ['CHANGES_FR'].strip()}\n"
 url = f"https://github.com/{repo}/releases/download/v{version}/Glypho-{version}.app.tar.gz"
 platform = {"signature": signature, "url": url}

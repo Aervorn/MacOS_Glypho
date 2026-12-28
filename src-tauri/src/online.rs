@@ -47,7 +47,7 @@ fn cached(path: &Path, any_age: bool) -> Option<Vec<u8>> {
 
 /// Lit (cache) ou télécharge les fichiers d'un catalogue, puis les analyse.
 fn load_catalog(source: &'static str, cache: &Path) -> Result<Arc<Vec<CatalogEntry>>, String> {
-    if let Some(found) = CATALOGS.lock().unwrap().as_ref().and_then(|m| m.get(source).cloned()) {
+    if let Some(found) = crate::lock(&CATALOGS).as_ref().and_then(|m| m.get(source).cloned()) {
         return Ok(found);
     }
     let urls: &[&str] = match source {
@@ -76,9 +76,15 @@ fn load_catalog(source: &'static str, cache: &Path) -> Result<Arc<Vec<CatalogEnt
         "selfhst" => online::parse_selfhst(&files[0]),
         _ => online::parse_dashboard(&files[0], &files[1]),
     }
-    .map_err(|_| "badResponse".to_string())?;
+    .map_err(|_| {
+        // Réponse inattendue (page de connexion d'un Wi-Fi public…) : la garder en cache bloquerait la recherche une semaine
+        for i in 0..urls.len() {
+            let _ = std::fs::remove_file(cache.join(format!("{source}-{i}.json")));
+        }
+        "badResponse".to_string()
+    })?;
     let entries = Arc::new(entries);
-    CATALOGS.lock().unwrap().get_or_insert_with(HashMap::new).insert(source, entries.clone());
+    crate::lock(&CATALOGS).get_or_insert_with(HashMap::new).insert(source, entries.clone());
     Ok(entries)
 }
 

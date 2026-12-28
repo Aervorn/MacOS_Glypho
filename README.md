@@ -25,7 +25,7 @@ Glypho is an icon manager for macOS.
 
 Drop your SVG, PNG, ICO or ICNS files into it, sort them with tags, find any of them in a second, preview them on a light, dark or transparent background, and export them in the format you need — PNG at any size, multi-size ICO for Windows, ICNS for macOS. Your library is a plain folder you choose: the icon files stay readable in the Finder, and the library can live on iCloud Drive to follow you from Mac to Mac.
 
-Glypho is a [Tauri](https://tauri.app) app (Rust core, React interface), available in English and French, with light, dark and automatic appearance.
+Glypho is a [Tauri](https://tauri.app) app (Rust core, React interface), available in English and French, with a light, dark or system appearance.
 
 > [!NOTE]
 > **Built with the help of AI.** Glypho is a personal project I built with [Claude](https://claude.ai), Anthropic's AI assistant: my skills alone wouldn't have been enough to code it entirely by myself. I decided what the app should do, made the design choices and test every version; Claude wrote a large part of the code. Just being upfront about it.
@@ -142,13 +142,13 @@ SVG icons are rendered directly at each size (sharp, never upscaled from a small
 
 ### 🎨 Appearance and languages
 
-- **Light**, **dark** or **automatic** appearance (follows macOS, including when it switches during the day), with a sun / moon button in the header to switch quickly, seven color themes (macOS accent color by default) and a choice of interface font.
+- **System** (follows macOS, including when it switches during the day), **Light** or **Dark** appearance, with a sun / moon button in the header to switch quickly, seven color themes (macOS accent color by default) and a choice of interface font.
 - Interface in **English** and **French**, including the menu bar and the release notes of updates.
 - **⌘,** opens the settings; the window remembers its size and position.
 
 ## 📁 Your library
 
-When you first open Glypho, it asks for the folder that will hold your library. Pick an empty folder to start a new one, or a folder that already contains a Glypho library.
+When you first open Glypho, it asks for the folder that will hold your library. Pick an empty folder to start a new one, or a folder that already contains a Glypho library. If the folder already has an `Icons` subfolder with other images, Glypho asks for confirmation before adding them and renaming their files.
 
 ```
 My icons/
@@ -166,7 +166,7 @@ My icons/
 > Files have **random names** so that several icons can share the same name. The name you see in Glypho is stored in each icon's information file. Libraries created by an earlier version are converted automatically when opened.
 
 > [!TIP]
-> **Put the library on iCloud Drive** to use it on several Macs. Each icon has its own information file, so two Macs editing different icons never touch the same file.
+> **Put the library on iCloud Drive** to use it on several Macs. Each icon has its own information file, so two Macs editing different icons never touch the same file. Changes made on another Mac (tags, names, information) are picked up when you come back to Glypho.
 
 Files you add to or remove from the `Icons` folder in the Finder are picked up when you switch back to Glypho. You can change the library folder at any time (File › Change Library Folder…, or Settings › Library).
 
@@ -176,7 +176,7 @@ Files you add to or remove from the `Icons` folder in the Finder are picked up w
 
 ## 🔒 Privacy
 
-Glypho collects nothing and sends nothing about you: no account, no analytics, no tracking. The only network requests are the check for a new version on GitHub (which you can turn off in Settings › Updates) and the ones you trigger: online search (sent to the service you pick) and import from an address. Your icons stay in the folder you chose; Glypho's own settings are in `~/Library/Application Support/io.github.aervorn.glypho/` and its thumbnail cache in `~/Library/Caches/io.github.aervorn.glypho/`.
+Glypho collects nothing and sends nothing about you: no account, no analytics, no tracking. The only network requests are the check for a new version on GitHub (which you can turn off in Settings › Updates) and the ones you trigger: online search (sent to the service you pick), import from an address and favicon downloads. Your icons stay in the folder you chose; Glypho's own settings are in `~/Library/Application Support/io.github.aervorn.glypho/` and its thumbnail cache in `~/Library/Caches/io.github.aervorn.glypho/`.
 
 ## 📥 Installation
 
@@ -226,6 +226,20 @@ Glypho checks for a new version at launch (or Glypho menu › **Check for Update
 
 ## 📝 Changelog
 
+### 0.3.1
+- New: in Settings, **Appearance** and **Language** are picked in one click. The first choice is called **System** in both: it follows macOS (French, otherwise English for the language).
+- New: choosing a library folder that already contains images in `Icons` asks for **confirmation**, because their files would be renamed.
+- Fix with iCloud Drive: tags, names and information changed on another Mac could be overwritten. They are now picked up when you come back to Glypho and before every change.
+- Fix: the right-click menu and dragging also acted on icons selected in another view, which you couldn't see; they could end up in the Trash with the others.
+- Fix: a field edited in the inspector was lost when you clicked straight on another icon.
+- Fix: **Optimize Size** no longer touches animated PNG and WebP files (they lost their animation) and keeps the color profile of images.
+- Fix: some light and dark variants from **Dashboard Icons** could not be imported.
+- Fix: icons copied with ⌘C and pasted in the Finder carry their own name instead of a random one.
+- Fix: text in SVGs disappeared from pack exports, and photos taken in portrait were shown lying down.
+- Fix: Glypho could freeze when you came back to its window during an import, and the progress bar could stay on screen after the end.
+- Improvement: update error messages are translated, tag symbols have a name in French, and the windows provided by macOS follow the language of the Mac.
+- Limitation: some errors keep a technical detail in English in parentheses.
+
 ### 0.3.0
 - A **shared look** with my other apps (Navloom, Nuvora, Flux, Vestora): same buttons, windows, About box, menus and colors.
 - **Settings** and the **sidebar footer** follow the same layout as the other apps.
@@ -259,7 +273,7 @@ pnpm install
 pnpm tauri dev      # runs the app in development
 ```
 
-`cargo test -p glypho-core` runs the tests of the Rust core, `pnpm test` the interface tests, and `pnpm check:i18n` checks that both languages have the same texts. `pnpm tauri build` builds the app; no Apple developer account or certificate is needed.
+`cargo test -p glypho-core` runs the tests of the Rust core, `pnpm test` the interface tests, and `pnpm check:i18n` checks that both languages have the same texts and that every error is translated, `pnpm lint:css` that the styles use the shared `aervorn-ui` variables. `pnpm tauri build` builds the app; no Apple developer account or certificate is needed.
 
 ```
 crates/glypho-core/  Rust core without Tauri: library, formats, conversion and export

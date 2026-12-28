@@ -13,7 +13,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-use crate::{clipboard, drag_out, with_library, AppState, CmdError, CmdResult};
+use crate::{clipboard, drag_out, lock, with_library, AppState, CmdError, CmdResult};
 
 pub const LABEL: &str = "quick";
 const MAIN: &str = "main";
@@ -76,7 +76,7 @@ pub fn keep_running_on_close(window: &WebviewWindow) {
         let WindowEvent::CloseRequested { api, .. } = event else { return };
         api.prevent_close();
         let app = main.app_handle();
-        if app.state::<AppState>().settings.lock().unwrap().quick_disabled {
+        if lock(&app.state::<AppState>().settings).quick_disabled {
             app.exit(0);
         } else if main.is_fullscreen().unwrap_or(false) {
             // Cacher une fenêtre en plein écran laisserait un bureau noir : on masque l'app
@@ -144,13 +144,13 @@ pub fn shortcut_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 fn register_saved(app: &AppHandle) {
     let (disabled, shortcut) = {
         let state = app.state::<AppState>();
-        let settings = state.settings.lock().unwrap();
+        let settings = lock(&state.settings);
         (settings.quick_disabled, settings.quick_shortcut.clone().unwrap_or_else(|| DEFAULT_SHORTCUT.into()))
     };
     let shortcuts = app.global_shortcut();
     let _ = shortcuts.unregister_all();
     let error = if disabled { None } else { shortcuts.register(shortcut.as_str()).err().map(|e| e.to_string()) };
-    *app.state::<ShortcutError>().0.lock().unwrap() = error;
+    *lock(&app.state::<ShortcutError>().0) = error;
 }
 
 #[derive(Serialize)]
@@ -165,19 +165,19 @@ pub struct QuickStatus {
 
 #[tauri::command]
 pub fn quick_status(app: AppHandle, state: State<'_, AppState>) -> QuickStatus {
-    let settings = state.settings.lock().unwrap();
+    let settings = lock(&state.settings);
     QuickStatus {
         enabled: !settings.quick_disabled,
         shortcut: settings.quick_shortcut.clone().unwrap_or_else(|| DEFAULT_SHORTCUT.into()),
         key_label: settings.quick_key_label.clone(),
-        error: app.state::<ShortcutError>().0.lock().unwrap().clone(),
+        error: lock(&app.state::<ShortcutError>().0).clone(),
     }
 }
 
 #[tauri::command]
 pub fn set_quick(app: AppHandle, state: State<'_, AppState>, enabled: bool, shortcut: String, key_label: String) -> CmdResult<QuickStatus> {
     {
-        let mut settings = state.settings.lock().unwrap();
+        let mut settings = lock(&state.settings);
         settings.quick_disabled = !enabled;
         settings.quick_shortcut = (shortcut != DEFAULT_SHORTCUT).then_some(shortcut);
         settings.quick_key_label = key_label;
@@ -212,20 +212,24 @@ fn toggle(app: &AppHandle) {
 }
 
 /// Bibliothèque pour le panneau. Les changements faits dans le Finder sont repris ici aussi, et
-/// signalés à la fenêtre principale.
+/// signalés à la fenêtre principale. Hors du fil principal : un import en cours ne doit pas figer Glypho.
 #[tauri::command]
-pub fn quick_snapshot(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<Snapshot>> {
-    if crate::library_snapshot(state.clone())?.is_none() {
-        return Ok(None);
-    }
-    with_library(&state, |lib| {
-        let changed = lib.rescan()?;
-        let snapshot = lib.snapshot();
-        if changed {
-            let _ = app.emit_to(MAIN, "library-changed", &snapshot);
+pub async fn quick_snapshot(app: AppHandle) -> CmdResult<Option<Snapshot>> {
+    crate::blocking(move || {
+        let state = app.state::<AppState>();
+        if crate::current_snapshot(&state)?.is_none() {
+            return Ok(None);
         }
-        Ok(Some(snapshot))
+        with_library(&state, |lib| {
+            let changed = lib.rescan()?;
+            let snapshot = lib.snapshot();
+            if changed {
+                let _ = app.emit_to(MAIN, "library-changed", &snapshot);
+            }
+            Ok(Some(snapshot))
+        })
     })
+    .await
 }
 
 #[tauri::command]

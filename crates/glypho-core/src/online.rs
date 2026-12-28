@@ -50,8 +50,9 @@ pub struct CatalogEntry {
     /// Autres noms et catégories, cherchés aussi.
     pub keywords: Vec<String>,
     pub svg: bool,
-    pub light: bool,
-    pub dark: bool,
+    /// Fichiers des variantes claire et sombre, sans extension.
+    pub light: Option<String>,
+    pub dark: Option<String>,
 }
 
 /// Texte comparable : minuscules, sans accents courants, sans séparateurs.
@@ -142,21 +143,23 @@ pub fn parse_selfhst(json: &[u8]) -> Result<Vec<CatalogEntry>> {
             if !e.category.is_empty() {
                 keywords.push(e.category);
             }
-            CatalogEntry { id: e.reference, name: e.name, keywords, svg: e.svg == "Yes", light: e.light == "Yes", dark: e.dark == "Yes" }
+            let light = (e.light == "Yes").then(|| format!("{}-light", e.reference));
+            let dark = (e.dark == "Yes").then(|| format!("{}-dark", e.reference));
+            CatalogEntry { id: e.reference, name: e.name, keywords, svg: e.svg == "Yes", light, dark }
         })
         .collect())
 }
 
 pub fn selfhst_icon(entry: &CatalogEntry) -> OnlineIcon {
     let ext = if entry.svg { "svg" } else { "png" };
-    let url = |suffix: &str| format!("{SELFHST_CDN}/{ext}/{}{suffix}.{ext}", entry.id);
+    let url = |file: &str| format!("{SELFHST_CDN}/{ext}/{file}.{ext}");
     OnlineIcon {
         id: entry.id.clone(),
         name: entry.name.clone(),
-        preview: url(""),
-        download: url(""),
-        light: entry.light.then(|| url("-light")),
-        dark: entry.dark.then(|| url("-dark")),
+        preview: url(&entry.id),
+        download: url(&entry.id),
+        light: entry.light.as_deref().map(url),
+        dark: entry.dark.as_deref().map(url),
         author: String::new(),
         license: String::new(),
         page: "https://selfh.st/icons/".into(),
@@ -205,9 +208,10 @@ pub fn parse_dashboard(metadata: &[u8], tree: &[u8]) -> Result<Vec<CatalogEntry>
                 return None;
             }
             let files = if has_svg { &svg } else { &png };
-            let variant = |name: Option<&String>, suffix: &str| match name {
-                Some(n) => files.contains(n.as_str()),
-                None => files.contains(format!("{id}-{suffix}").as_str()),
+            // Le catalogue nomme le fichier de chaque variante ; souvent, l'une des deux est l'icône de base elle-même
+            let variant = |name: Option<&String>, suffix: &str| {
+                let file = name.cloned().unwrap_or_else(|| format!("{id}-{suffix}"));
+                (file != id && files.contains(file.as_str())).then_some(file)
             };
             let colors = meta.colors.as_ref();
             let light = variant(colors.and_then(|c| c.light.as_ref()), "light");
@@ -234,14 +238,14 @@ fn display_name(id: &str) -> String {
 
 pub fn dashboard_icon(entry: &CatalogEntry) -> OnlineIcon {
     let ext = if entry.svg { "svg" } else { "png" };
-    let url = |suffix: &str| format!("{DASHBOARD_CDN}/{ext}/{}{suffix}.{ext}", entry.id);
+    let url = |file: &str| format!("{DASHBOARD_CDN}/{ext}/{file}.{ext}");
     OnlineIcon {
         id: entry.id.clone(),
         name: entry.name.clone(),
-        preview: url(""),
-        download: url(""),
-        light: entry.light.then(|| url("-light")),
-        dark: entry.dark.then(|| url("-dark")),
+        preview: url(&entry.id),
+        download: url(&entry.id),
+        light: entry.light.as_deref().map(url),
+        dark: entry.dark.as_deref().map(url),
         author: String::new(),
         license: String::new(),
         page: "https://dashboardicons.com".into(),
@@ -402,7 +406,7 @@ mod tests {
     use super::*;
 
     fn entry(id: &str, name: &str, keywords: &[&str]) -> CatalogEntry {
-        CatalogEntry { id: id.into(), name: name.into(), keywords: keywords.iter().map(|s| s.to_string()).collect(), svg: true, light: false, dark: false }
+        CatalogEntry { id: id.into(), name: name.into(), keywords: keywords.iter().map(|s| s.to_string()).collect(), svg: true, light: None, dark: None }
     }
 
     #[test]
@@ -444,16 +448,21 @@ mod tests {
     fn reads_the_dashboard_catalog() {
         let metadata = br#"{
             "home-assistant": {"base": "svg", "aliases": ["hass"], "categories": ["automation"], "colors": {"light": "home-assistant-light"}},
+            "medusa": {"base": "svg", "aliases": [], "categories": [], "colors": {"dark": "medusa", "light": "medusa-white"}},
             "plex": {"base": "png", "aliases": [], "categories": []},
             "ghost": {"base": "svg", "aliases": []}
         }"#;
-        let tree = br#"{"svg": ["home-assistant.svg", "home-assistant-light.svg", "home-assistant-dark.svg"], "png": ["plex.png"], "webp": []}"#;
+        let tree = br#"{"svg": ["home-assistant.svg", "home-assistant-light.svg", "home-assistant-dark.svg", "medusa.svg", "medusa-white.svg"], "png": ["plex.png"], "webp": []}"#;
         let entries = parse_dashboard(metadata, tree).unwrap();
-        assert_eq!(entries.len(), 2, "une icône sans fichier est ignorée");
+        assert_eq!(entries.len(), 3, "une icône sans fichier est ignorée");
         let hass = entries.iter().find(|e| e.id == "home-assistant").unwrap();
         assert_eq!(hass.name, "Home Assistant");
         assert_eq!(hass.keywords, ["hass", "automation"]);
-        assert!(hass.light && hass.dark);
+        assert!(hass.light.is_some() && hass.dark.is_some());
+        // La variante sombre est l'icône de base : pas d'adresse inventée (`medusa-dark.svg` n'existe pas)
+        let medusa = dashboard_icon(entries.iter().find(|e| e.id == "medusa").unwrap());
+        assert_eq!(medusa.light.as_deref(), Some("https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/medusa-white.svg"));
+        assert_eq!(medusa.dark, None);
         let plex = dashboard_icon(entries.iter().find(|e| e.id == "plex").unwrap());
         assert_eq!(plex.download, "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/plex.png");
     }

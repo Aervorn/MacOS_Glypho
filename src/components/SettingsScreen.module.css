@@ -95,11 +95,18 @@
   color: var(--text-tertiary);
 }
 
+/* Libellé à gauche, réglage au bord droit de la carte (comme Cairn) ; il passe dessous s'il manque de place */
 .row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  width: 100%;
+  min-height: 32px;
   gap: 8px 10px;
+}
+
+.row > :first-child {
+  flex: 1 0 auto;
 }
 
 .inline {

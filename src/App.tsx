@@ -6,6 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Toaster, showToast } from "aervorn-ui";
 import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Minimize2, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
 import { api, updatesEnabled, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
+import { errorMessage } from "./errors";
 import { countViews, formatBytes, sameView, searchView, visibleIcons, type View } from "./library";
 import { applyTheme, migrateTheme } from "./theme";
 import { initialLangChoice, setLang, type LangChoice } from "./i18n";
@@ -44,6 +45,7 @@ type Prompt =
   | { kind: "editSearch"; search: SavedSearch }
   | { kind: "deleteSearch"; search: SavedSearch }
   | { kind: "info"; title: string; message: string }
+  | { kind: "existingImages"; path: string; count: number }
   | { kind: "online"; source: OnlineSource }
   | { kind: "favicons" }
   | { kind: "optimize"; ids: string[]; everything: boolean }
@@ -93,10 +95,7 @@ export default function App() {
   const [drag, setDrag] = useState<Drag | null>(null);
   const search = useRef<HTMLInputElement>(null);
 
-  const errorText = useCallback(
-    (e: unknown) => (isCmdError(e) ? t(`errors.${e.code}`, { defaultValue: t("errors.unknown", { message: e.message }), message: e.message }) : t("errors.unknown", { message: String(e) })),
-    [t],
-  );
+  const errorText = useCallback((e: unknown) => errorMessage(e, t), [t]);
 
   const notify = showToast;
 
@@ -200,10 +199,14 @@ export default function App() {
 
   const replaceIcon = (icon: Icon) => setSnapshot((s) => (s ? { ...s, icons: s.icons.map((i) => (i.id === icon.id ? icon : i)) } : s));
 
+  /** Relit l'état de la bibliothèque : après un échec, une partie du travail a pu être faite */
+  const refresh = () => void api.librarySnapshot().then((s) => s && setSnapshot(s)).catch(() => undefined);
+
   const run = async <T,>(work: Promise<T>): Promise<T | undefined> => {
     try {
       return await work;
     } catch (e) {
+      if (snapshot) refresh();
       setPrompt({ kind: "info", title: t("errors.title"), message: errorText(e) });
       return undefined;
     }
@@ -212,9 +215,12 @@ export default function App() {
   // --- Bibliothèque ---
   const chooseLibrary = async () => {
     const path = await open({ directory: true, multiple: false, canCreateDirectories: true, title: t("welcome.choose") }).catch(() => null);
-    if (typeof path !== "string") return;
+    if (typeof path === "string") await openLibrary(path);
+  };
+
+  const openLibrary = async (path: string, confirmed = false) => {
     try {
-      const s = await api.openLibrary(path);
+      const s = await api.openLibrary(path, confirmed);
       setSnapshot(s);
       setMissingPath(null);
       setLibraryError(null);
@@ -222,17 +228,21 @@ export default function App() {
       setSelection(new Set());
       setScreen(null);
     } catch (e) {
-      setLibraryError(errorText(e));
+      // Le dossier a déjà des images dans Icons (un projet ?) : les renommer se demande
+      if (isCmdError(e) && e.code === "existingImages") setPrompt({ kind: "existingImages", path, count: Number(e.message) });
+      // Une bibliothèque est déjà ouverte : elle le reste, l'écran d'accueil (qui montre l'erreur) n'apparaît pas
+      else if (snapshot) setPrompt({ kind: "info", title: t("errors.title"), message: errorText(e) });
+      else setLibraryError(errorText(e));
     }
   };
 
   /** Tags donnés aux icônes importées : celui de la vue affichée */
   const importTags = () => (view.kind === "tag" ? [view.id] : []);
 
-  /** Bilan d'un import (fichiers, adresses ou presse-papiers) : un message, ou une fenêtre s'il y a des échecs. */
   /** Doublons à proposer quand la fenêtre du bilan d'import sera fermée */
   const pendingDuplicates = useRef<DuplicateGroup[] | null>(null);
 
+  /** Bilan d'un import (fichiers, adresses ou presse-papiers) : un message, ou une fenêtre s'il y a des échecs. */
   const showImport = ({ report, snapshot: s, similar }: ImportResult) => {
     setSnapshot(s);
     if (report.added.length) {
@@ -259,17 +269,25 @@ export default function App() {
   /** Raison d'un échec d'import (code renvoyé par Rust, `httpStatus:404` pour une erreur HTTP). */
   const failureText = (code: string) => {
     if (code.startsWith("httpStatus:")) return t("errors.httpStatus", { status: code.slice(11) });
+    if (code === "io") return t("errors.fileAccess");
     // Codes propres au téléchargement ; le reste (format inconnu, image abîmée…) a la même explication
     return ["network", "webPage", "tooLarge", "noFavicon", "badImage"].includes(code) ? t(`errors.${code}`) : t("errors.unreadable");
   };
 
-  /** Suit une tâche longue : la barre de progression s'affiche tout de suite, et disparaît à la fin (réussie ou non). */
-  const tracked = async <T,>(task: Progress["task"], work: Promise<T>): Promise<T> => {
+  /** Une tâche longue est en cours. Une seule à la fois ; un avancement arrivé après la fin est ignoré. */
+  const busy = useRef(false);
+
+  /** Suit une tâche longue : la barre de progression s'affiche tout de suite, et disparaît à la fin (réussie ou non).
+   * `undefined` si une autre est déjà en cours. */
+  const tracked = async <T,>(task: Progress["task"], start: () => Promise<T>): Promise<T | undefined> => {
+    if (busy.current) return undefined;
+    busy.current = true;
     setCancelling(false);
     setProgress({ task, phase: "download", done: 0, total: 0, name: "" });
     try {
-      return await work;
+      return await start();
     } finally {
+      busy.current = false;
       setProgress(null);
       setCancelling(false);
     }
@@ -282,13 +300,13 @@ export default function App() {
 
   const importPaths = async (paths: string[]) => {
     if (!snapshot || paths.length === 0) return;
-    const result = await run(tracked("import", api.importIcons(paths, importTags())));
+    const result = await run(tracked("import", () => api.importIcons(paths, importTags())));
     if (result) showImport(result);
   };
 
   /** Import depuis la fenêtre « Rechercher en ligne » : `true` si elle peut se fermer */
-  const importFrom = async (work: Promise<ImportResult>) => {
-    const result = await run(tracked("import", work));
+  const importFrom = async (start: () => Promise<ImportResult>) => {
+    const result = await run(tracked("import", start));
     if (!result) return false;
     setPrompt(null);
     showImport(result);
@@ -395,7 +413,8 @@ export default function App() {
     if (!snapshot || dialogOpen) return;
     if (command === "paste") {
       try {
-        showImport(await tracked("import", api.pasteIcons(importTags(), t("import.pastedName"))));
+        const result = await tracked("import", () => api.pasteIcons(importTags(), t("import.pastedName")));
+        if (result) showImport(result);
       } catch (e) {
         if (isCmdError(e) && e.code === "emptyClipboard") notify(t("errors.emptyClipboard"));
         else setPrompt({ kind: "info", title: t("errors.title"), message: errorText(e) });
@@ -463,7 +482,8 @@ export default function App() {
   const copySvg = async (icon: Icon) => {
     const text = await run(api.svgText(icon.id));
     if (text === undefined) return;
-    await navigator.clipboard.writeText(text);
+    // Par Rust : la WebView n'autorise l'accès au presse-papiers que pendant le clic lui-même
+    await run(api.setClipboardText(text));
     notify(t("toast.copied"));
   };
 
@@ -511,7 +531,7 @@ export default function App() {
     const target = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-drop]");
     if (!target) return;
     if (target.dataset.drop === "tag" && target.dataset.tagId) void setTag(ids, target.dataset.tagId, true);
-    if (target.dataset.drop === "favorites") ids.forEach((id) => byId.get(id) && void setMeta(byId.get(id)!, { favorite: true }));
+    if (target.dataset.drop === "favorites") void setMetaMany(ids, { favorite: true });
   };
 
   // Fin d'un glisser natif : lâché sur la fenêtre, il range comme un glisser interne
@@ -538,12 +558,13 @@ export default function App() {
   };
 
   const onPointerDownIcon = (icon: Icon, e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    // Ctrl-clic : le menu contextuel, comme un clic droit
+    if (e.button !== 0 || e.ctrlKey) return;
     outgoing.current = null;
     prepared.current = null;
     const already = selection.has(icon.id);
     if (!already || e.metaKey || e.shiftKey) select(icon, e);
-    const ids = already && !e.metaKey && !e.shiftKey ? [...selection] : [icon.id];
+    const ids = already && !e.metaKey && !e.shiftKey ? selected.map((i) => i.id) : [icon.id];
     setDrag({ ids, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, active: false, icon });
   };
 
@@ -598,7 +619,7 @@ export default function App() {
 
   const optimize = async (ids: string[], maxSide: number) => {
     setPrompt(null);
-    const result = await run(tracked("optimize", api.optimize(ids, maxSide)));
+    const result = await run(tracked("optimize", () => api.optimize(ids, maxSide)));
     if (!result) return;
     const { report, snapshot: s } = result;
     setSnapshot(s);
@@ -617,7 +638,8 @@ export default function App() {
       setSelection(new Set([icon.id]));
       anchor.current = icon.id;
     }
-    const ids = selection.has(icon.id) ? [...selection] : [icon.id];
+    // Seulement ce qui se voit : des icônes sélectionnées dans une autre vue ne doivent pas être supprimées avec
+    const ids = selection.has(icon.id) ? selected.map((i) => i.id) : [icon.id];
     const group = ids.map((id) => byId.get(id)).filter((i): i is Icon => !!i);
     const single = group.length === 1;
     const tagItems: MenuItem[] = [
@@ -639,7 +661,7 @@ export default function App() {
       {
         label: allFavorite ? t("menu.unfavorite") : t("menu.favorite"),
         icon: <Star size={16} />,
-        onClick: () => group.forEach((i) => void setMeta(i, { favorite: !allFavorite })),
+        onClick: () => void setMetaMany(ids, { favorite: !allFavorite }),
       },
       { label: t("menu.tags"), icon: <TagIcon size={16} />, submenu: tagItems },
       "separator",
@@ -705,6 +727,8 @@ export default function App() {
   const dialogOpen = !!(progress || menu || prompt || exportIds || screen || showAbout || updateOpen || preview);
 
   const handleMenu = (id: string) => {
+    // La barre de progression couvre la fenêtre : les commandes du menu attendent aussi
+    if (busy.current) return;
     switch (id) {
       case "about":
         setShowAbout(true);
@@ -815,7 +839,7 @@ export default function App() {
       const window = getCurrentWebviewWindow();
       stop = [
         window.listen<string>("menu", (e) => menuRef.current(e.payload)),
-        window.listen<Progress>("progress", (e) => setProgress(e.payload)),
+        window.listen<Progress>("progress", (e) => busy.current && setProgress(e.payload)),
         window.listen<Snapshot>("library-changed", (e) => setSnapshot(e.payload)),
         window.listen<string>("quick-reveal", (e) => revealRef.current(e.payload)),
         window.listen<[number, number] | null>("icons-drag-ended", (e) => dragEnded.current(e.payload)),
@@ -900,7 +924,7 @@ export default function App() {
     try {
       await api.installUpdate(); // relance l'app en cas de succès
     } catch (e) {
-      notify(t("update.error", { message: errorText(e) }));
+      notify(t("update.installError", { message: errorText(e) }));
     }
   };
 
@@ -1172,8 +1196,8 @@ export default function App() {
           macosiconsKey={prefs.macosiconsKey}
           onSource={(onlineSource) => updatePrefs({ onlineSource })}
           onKey={(macosiconsKey) => updatePrefs({ macosiconsKey })}
-          onImport={(picks) => importFrom(api.importOnline(picks, importTags()))}
-          onImportUrls={(urls) => importFrom(api.importUrls(urls, importTags()))}
+          onImport={(picks) => importFrom(() => api.importOnline(picks, importTags()))}
+          onImportUrls={(urls) => importFrom(() => api.importUrls(urls, importTags()))}
           onOpenUrl={(url) => void run(api.openUrl(url))}
           onClose={() => setPrompt(null)}
         />
@@ -1191,8 +1215,19 @@ export default function App() {
         <FaviconDialog
           onImport={(sites) => {
             setPrompt(null);
-            void run(tracked("favicons", api.importFavicons(sites, importTags()))).then((result) => result && showImport(result));
+            void run(tracked("favicons", () => api.importFavicons(sites, importTags()))).then((result) => result && showImport(result));
           }}
+          onClose={() => setPrompt(null)}
+        />
+      )}
+      {prompt?.kind === "existingImages" && (
+        <ConfirmDialog
+          title={t("dialog.existingImagesTitle")}
+          message={t("dialog.existingImagesMessage", { count: prompt.count })}
+          confirmLabel={t("dialog.existingImagesConfirm")}
+          danger
+          focusCancel
+          onConfirm={() => void openLibrary(prompt.path, true)}
           onClose={() => setPrompt(null)}
         />
       )}
@@ -1219,6 +1254,7 @@ export default function App() {
               setSelection((sel) => new Set([...sel].filter((id) => !others.includes(id))));
               return true;
             } catch (e) {
+              refresh();
               notify(errorText(e));
               return false;
             }

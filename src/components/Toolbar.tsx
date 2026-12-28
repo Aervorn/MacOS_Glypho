@@ -127,8 +127,8 @@ export default function Toolbar(p: Props) {
   );
 }
 
-/** Bascule clair / sombre, comme dans Nuvora : l'inverse de ce qui est affiché (en « Automatique », l'apparence
- * de macOS). Le réglage devient alors « Clair » ou « Sombre » ; « Automatique » se choisit dans les réglages. */
+/** Bascule clair / sombre, comme dans Nuvora : l'inverse de ce qui est affiché (en « Système », l'apparence
+ * de macOS). Le réglage devient alors « Clair » ou « Sombre » ; « Système » se choisit dans les réglages. */
 function AppearanceButton({ appearance, onAppearance }: { appearance: Appearance; onAppearance: (a: Appearance) => void }) {
   const { t } = useTranslation();
   const [systemDark, setSystemDark] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true);

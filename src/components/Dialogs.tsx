@@ -46,9 +46,7 @@ export function PromptDialog({ title, initial = "", placeholder, confirmLabel, o
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     input.current?.focus();
-    // Sélectionne le nom sans l'extension éventuelle, comme le Finder
-    const dot = initial.lastIndexOf(".");
-    input.current?.setSelectionRange(0, dot > 0 ? dot : initial.length);
+    input.current?.select();
   }, [initial]);
   const valid = value.trim().length > 0;
   return (
@@ -207,7 +205,7 @@ export function TagDialog({ title, initialName = "", initialColor = "blue", init
 
         {tab === "symbols" && (
           <div className={styles.symbolGrid}>
-            {SYMBOLS.map(([key, Lucide]) => cell(key, `lucide:${key}`, <Lucide size={16} strokeWidth={1.75} style={{ color: tagColor(color) }} />, key))}
+            {SYMBOLS.map(([key, Lucide]) => cell(key, `lucide:${key}`, <Lucide size={16} strokeWidth={1.75} style={{ color: tagColor(color) }} />, t(`symbols.${key}`)))}
           </div>
         )}
         {tab === "emoji" && (
@@ -257,24 +255,26 @@ interface ConfirmProps {
   message: string;
   confirmLabel: string;
   danger?: boolean;
+  /** Entrée annule : pour une action qu'on ne doit pas confirmer par réflexe */
+  focusCancel?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
 
-export function ConfirmDialog({ title, message, confirmLabel, danger, onConfirm, onClose }: ConfirmProps) {
+export function ConfirmDialog({ title, message, confirmLabel, danger, focusCancel, onConfirm, onClose }: ConfirmProps) {
   const { t } = useTranslation();
   return (
     <Modal onClose={onClose} label={title}>
       <h2 className={styles.title}>{title}</h2>
       <p className={styles.help}>{message}</p>
       <div className={styles.actions}>
-        <button type="button" className={styles.button} onClick={onClose}>
+        <button type="button" className={styles.button} autoFocus={focusCancel} onClick={onClose}>
           {t("dialog.cancel")}
         </button>
         <button
           type="button"
           className={danger ? styles.danger : styles.primary}
-          autoFocus
+          autoFocus={!focusCancel}
           onClick={() => {
             onConfirm();
             onClose();

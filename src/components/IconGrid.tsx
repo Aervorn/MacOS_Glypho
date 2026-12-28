@@ -98,7 +98,7 @@ export default function IconGrid({ icons, selection, thumbSize, contrast, emptyT
   /** Cliquer-glisser sur le fond de la grille trace un cadre : les icônes qu'il touche sont sélectionnées. */
   const startMarquee = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (e.button !== 0 || !(target === e.currentTarget || target.dataset.grid !== undefined)) return;
+    if (e.button !== 0 || e.ctrlKey || !(target === e.currentTarget || target.dataset.grid !== undefined)) return;
     const el = scroll.current;
     if (!el) return;
     const additive = e.shiftKey || e.metaKey;

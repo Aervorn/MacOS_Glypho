@@ -6,6 +6,9 @@ import { fontStack, migrateTheme } from "./theme";
 import { shortcutFromEvent, shortcutText } from "./shortcut";
 import { dropOnTag, tagPaths, tagRows, tagScope } from "./tags";
 import { collectionStats } from "./stats";
+import { SYMBOLS } from "./components/TagSymbol";
+import en from "./locales/en.json";
+import fr from "./locales/fr.json";
 
 const icon = (patch: Partial<Icon> & { id: string }): Icon => ({
   file: `${patch.id}.svg`,
@@ -188,5 +191,13 @@ describe("collections intelligentes", () => {
 
   it("n'affiche rien pour une collection disparue", () => {
     expect(visibleIcons(icons, tags, { kind: "smart", id: "??" }, "", "name", false, searches)).toEqual([]);
+  });
+});
+
+describe("symboles des tags", () => {
+  it("ont tous un nom dans les deux langues, sans nom en trop", () => {
+    const keys = SYMBOLS.map(([key]) => key).sort();
+    expect(Object.keys(fr.symbols).sort()).toEqual(keys);
+    expect(Object.keys(en.symbols).sort()).toEqual(keys);
   });
 });

@@ -4,7 +4,8 @@ use std::io::Cursor;
 use std::path::Path;
 use std::sync::LazyLock;
 
-use image::{imageops, DynamicImage, ImageFormat, RgbaImage};
+use image::metadata::Orientation;
+use image::{imageops, DynamicImage, ImageDecoder, ImageFormat, RgbaImage};
 use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -130,7 +131,7 @@ fn looks_like_svg(bytes: &[u8]) -> bool {
 /// Polices du système, chargées seulement si un SVG contient du texte.
 static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
 
-fn parse_svg(bytes: &[u8]) -> Result<usvg::Tree> {
+pub(crate) fn parse_svg(bytes: &[u8]) -> Result<usvg::Tree> {
     let resolvers = usvg::Resolvers { font: &*FONTS, ..Default::default() };
     usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers).map_err(|e| Error::Decode(e.to_string()))
 }
@@ -329,16 +330,40 @@ fn dimensions(bytes: &[u8], format: Format) -> Result<(u32, u32, Vec<u32>)> {
             Ok((largest, largest, sizes))
         }
         _ => {
-            let reader = image::ImageReader::new(Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(|e| Error::Decode(e.to_string()))?;
-            let (w, h) = reader.into_dimensions().map_err(|e| Error::Decode(e.to_string()))?;
-            Ok((w, h, Vec::new()))
+            let mut decoder = bitmap_decoder(bytes)?;
+            let (w, h) = decoder.dimensions();
+            // Photo prise en portrait : largeur et hauteur sont échangées à l'affichage
+            let turned = matches!(
+                orientation(&mut decoder),
+                Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+            );
+            Ok(if turned { (h, w, Vec::new()) } else { (w, h, Vec::new()) })
         }
     }
 }
 
-/// Image du fichier à sa taille naturelle (pour un SVG : sa taille déclarée, limitée à
+/// Décodeur d'une image bitmap (avec les limites de mémoire habituelles d'image-rs).
+fn bitmap_decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_> {
+    image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| Error::Decode(e.to_string()))?
+        .into_decoder()
+        .map_err(|e| Error::Decode(e.to_string()))
+}
+
+/// Sens de l'image indiqué par ses métadonnées (EXIF) ; illisible : l'image est prise telle quelle.
+fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
+    decoder.orientation().unwrap_or(Orientation::NoTransforms)
+}
+
+/// Profil de couleur RVB d'une image (Display P3…), à recopier quand le fichier est réencodé : sans lui, ses
+/// couleurs changeraient. Un profil d'un autre espace (gris, CMJN) ne va pas avec des pixels RVB.
+pub(crate) fn rgb_profile(bytes: &[u8]) -> Option<Vec<u8>> {
+    let profile = bitmap_decoder(bytes).ok()?.icc_profile().ok()??;
+    (profile.get(16..20) == Some(b"RGB ")).then_some(profile)
+}
+
+/// Image du fichier à sa taille naturelle, avec ses proportions (pour un SVG : sa taille déclarée, limitée à
 /// [`MAX_RENDER`] ; pour un ICO ou un ICNS : la plus grande image contenue).
 pub fn decode(bytes: &[u8], format: Format) -> Result<RgbaImage> {
     match format {
@@ -348,7 +373,9 @@ pub fn decode(bytes: &[u8], format: Format) -> Result<RgbaImage> {
             let longest = size.width().max(size.height());
             // Les petits SVG (24 px, souvent) sont rendus plus grands : un export PNG ne doit pas être flou
             let target = (longest.round() as u32).clamp(512, MAX_RENDER);
-            render_svg_tree(&tree, target)
+            let scale = target as f32 / longest;
+            let side = |v: f32| ((v * scale).round() as u32).max(1);
+            render_svg_tree(&tree, side(size.width()), side(size.height()))
         }
         Format::Ico => {
             let dir = ico::IconDir::read(Cursor::new(bytes)).map_err(|e| Error::Decode(e.to_string()))?;
@@ -377,9 +404,13 @@ pub fn decode(bytes: &[u8], format: Format) -> Result<RgbaImage> {
             }
             Err(Error::Decode("no readable image in ICNS file".into()))
         }
-        _ => image::load_from_memory(bytes)
-            .map(DynamicImage::into_rgba8)
-            .map_err(|e| Error::Decode(e.to_string())),
+        _ => {
+            let mut decoder = bitmap_decoder(bytes)?;
+            let orientation = orientation(&mut decoder);
+            let mut img = DynamicImage::from_decoder(decoder).map_err(|e| Error::Decode(e.to_string()))?;
+            img.apply_orientation(orientation);
+            Ok(img.into_rgba8())
+        }
     }
 }
 
@@ -389,17 +420,18 @@ pub fn decode(bytes: &[u8], format: Format) -> Result<RgbaImage> {
 pub fn render_square(bytes: &[u8], format: Format, size: u32) -> Result<RgbaImage> {
     let size = size.max(1);
     if format == Format::Svg {
-        return render_svg_tree(&parse_svg(bytes)?, size);
+        return render_svg_tree(&parse_svg(bytes)?, size, size);
     }
     Ok(fit_square(&decode(bytes, format)?, size))
 }
 
-fn render_svg_tree(tree: &usvg::Tree, size: u32) -> Result<RgbaImage> {
-    let mut pixmap = tiny_skia::Pixmap::new(size, size).ok_or_else(|| Error::Encode("bad size".into()))?;
+/// Dessine le SVG au centre d'une image de cette taille, à la plus grande échelle qui tient.
+fn render_svg_tree(tree: &usvg::Tree, width: u32, height: u32) -> Result<RgbaImage> {
+    let mut pixmap = tiny_skia::Pixmap::new(width, height).ok_or_else(|| Error::Encode("bad size".into()))?;
     let svg = tree.size();
-    let scale = size as f32 / svg.width().max(svg.height());
-    let dx = (size as f32 - svg.width() * scale) / 2.0;
-    let dy = (size as f32 - svg.height() * scale) / 2.0;
+    let scale = (width as f32 / svg.width()).min(height as f32 / svg.height());
+    let dx = (width as f32 - svg.width() * scale) / 2.0;
+    let dy = (height as f32 - svg.height() * scale) / 2.0;
     let transform = tiny_skia::Transform::from_row(scale, 0.0, 0.0, scale, dx, dy);
     resvg::render(tree, transform, &mut pixmap.as_mut());
     // tiny-skia travaille en alpha prémultiplié ; PNG, ICO et ICNS attendent l'alpha direct
@@ -411,7 +443,7 @@ fn render_svg_tree(tree: &usvg::Tree, size: u32) -> Result<RgbaImage> {
             [c.red(), c.green(), c.blue(), c.alpha()]
         })
         .collect();
-    RgbaImage::from_raw(size, size, data).ok_or_else(|| Error::Encode("bad pixmap".into()))
+    RgbaImage::from_raw(width, height, data).ok_or_else(|| Error::Encode("bad pixmap".into()))
 }
 
 /// Redimensionne en gardant les proportions et centre sur un carré transparent.
@@ -518,5 +550,37 @@ pub(crate) mod tests {
         assert_eq!(info.format, Some(Format::Svg));
         assert_eq!((info.width, info.height), (24, 24));
         assert_eq!(info.sha256.len(), 64);
+    }
+
+    /// JPEG de 40 × 20 (moitié gauche rouge, moitié droite bleue) marqué « à tourner d'un quart de tour » (EXIF 6).
+    pub fn turned_jpeg() -> Vec<u8> {
+        let img = image::RgbImage::from_fn(40, 20, |x, _| if x < 20 { image::Rgb([255, 0, 0]) } else { image::Rgb([0, 0, 255]) });
+        let mut jpeg = Vec::new();
+        img.write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg).unwrap();
+        let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0".to_vec();
+        let mut out = jpeg[..2].to_vec();
+        out.extend([0xff, 0xe1]);
+        out.extend((exif.len() as u16 + 2).to_be_bytes());
+        out.append(&mut exif);
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    #[test]
+    fn photos_are_shown_the_right_way_up() {
+        let info = inspect_bytes(&turned_jpeg(), Path::new("photo.jpg")).unwrap();
+        assert_eq!((info.width, info.height), (20, 40));
+        let img = decode(&turned_jpeg(), Format::Jpeg).unwrap();
+        assert_eq!(img.dimensions(), (20, 40));
+        // La gauche (rouge) passe en haut
+        assert!(img.get_pixel(10, 5)[0] > 200 && img.get_pixel(10, 35)[2] > 200);
+    }
+
+    #[test]
+    fn a_wide_svg_keeps_its_proportions_at_its_original_size() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200"><rect width="800" height="200" fill="#f00"/></svg>"##;
+        let img = decode(svg.as_bytes(), Format::Svg).unwrap();
+        assert_eq!(img.dimensions(), (800, 200));
+        assert_eq!(img.get_pixel(1, 1)[3], 255);
     }
 }

@@ -14,7 +14,7 @@ mod window_frame;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 
 use glypho_core::export::ExportOptions;
 use glypho_core::library::Library;
@@ -64,9 +64,15 @@ fn no_library() -> CmdError {
     CmdError::new("noLibrary", "no library open")
 }
 
+/// Verrouille, même si un autre fil a paniqué en tenant le verrou : sinon toutes les commandes suivantes
+/// échoueraient jusqu'au prochain lancement.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Exécute `f` sur la bibliothèque ouverte.
 fn with_library<T>(state: &AppState, f: impl FnOnce(&mut Library) -> CmdResult<T>) -> CmdResult<T> {
-    let mut guard = state.library.lock().unwrap();
+    let mut guard = lock(&state.library);
     let library = guard.as_mut().ok_or_else(no_library)?;
     f(library)
 }
@@ -125,13 +131,13 @@ fn app_info(app: tauri::AppHandle) -> AppInfo {
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
-    state.settings.lock().unwrap().clone()
+    lock(&state.settings).clone()
 }
 
 /// Réglages propres à l'interface (thème, taille des vignettes, export…), enregistrés tels quels.
 #[tauri::command]
 fn save_prefs(state: State<'_, AppState>, prefs: serde_json::Value) -> CmdResult<()> {
-    let mut settings = state.settings.lock().unwrap();
+    let mut settings = lock(&state.settings);
     settings.prefs = prefs;
     settings.save(&state.config_dir).map_err(CmdError::from)
 }
@@ -146,7 +152,7 @@ fn set_ui_language(app: tauri::AppHandle, state: State<'_, AppState>, lang: Stri
     };
     let menus = choice.clone().unwrap_or_else(settings::system_language);
     {
-        let mut settings = state.settings.lock().unwrap();
+        let mut settings = lock(&state.settings);
         settings.language = choice;
         settings.save(&state.config_dir)?;
     }
@@ -174,41 +180,85 @@ fn open_url(url: String) -> CmdResult<()> {
 
 // --- Bibliothèque ------------------------------------------------------------------------
 
-/// Ouvre (ou crée) la bibliothèque du dossier choisi, et la retient pour les prochains lancements.
+// Ouvrir ou relire une grosse bibliothèque, vider vers la Corbeille : hors du fil principal, sinon la fenêtre se fige.
+
+/// Refuse un dossier qui contient déjà des images étrangères à Glypho : l'ouvrir renommerait leurs fichiers. Le
+/// message est leur nombre, montré dans la demande de confirmation.
+fn check_foreign_images(root: &std::path::Path) -> CmdResult<()> {
+    match Library::foreign_images(root) {
+        0 => Ok(()),
+        count => Err(CmdError::new("existingImages", count)),
+    }
+}
+
+/// Ouvre (ou crée) la bibliothèque du dossier choisi, et la retient pour les prochains lancements. `confirmed` :
+/// l'utilisateur accepte que les images déjà dans `Icons/` soient ajoutées et renommées.
 #[tauri::command]
-fn open_library(state: State<'_, AppState>, path: String) -> CmdResult<Snapshot> {
-    let library = Library::open(&PathBuf::from(&path))?;
-    let snapshot = library.snapshot();
-    *state.library.lock().unwrap() = Some(library);
-    let mut settings = state.settings.lock().unwrap();
-    settings.library_path = Some(path);
-    settings.save(&state.config_dir)?;
-    Ok(snapshot)
+async fn open_library(app: tauri::AppHandle, path: String, confirmed: bool) -> CmdResult<Snapshot> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        if !confirmed {
+            check_foreign_images(std::path::Path::new(&path))?;
+        }
+        let library = Library::open(&PathBuf::from(&path))?;
+        let snapshot = library.snapshot();
+        *lock(&state.library) = Some(library);
+        thumbs::clean(&state.thumbs_dir, &snapshot.icons);
+        let mut settings = lock(&state.settings);
+        settings.library_path = Some(path);
+        settings.save(&state.config_dir)?;
+        Ok(snapshot)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn library_snapshot(app: tauri::AppHandle) -> CmdResult<Option<Snapshot>> {
+    blocking(move || current_snapshot(&app.state::<AppState>())).await
 }
 
 /// Bibliothèque ouverte, sinon celle du dernier lancement ; `None` si aucune n'a encore été choisie.
-#[tauri::command]
-fn library_snapshot(state: State<'_, AppState>) -> CmdResult<Option<Snapshot>> {
-    let mut guard = state.library.lock().unwrap();
+pub(crate) fn current_snapshot(state: &AppState) -> CmdResult<Option<Snapshot>> {
+    let mut guard = lock(&state.library);
     if let Some(library) = guard.as_ref() {
         return Ok(Some(library.snapshot()));
     }
-    let Some(path) = state.settings.lock().unwrap().library_path.clone() else { return Ok(None) };
+    let Some(path) = lock(&state.settings).library_path.clone() else { return Ok(None) };
     let root = PathBuf::from(&path);
     if !root.is_dir() {
         // Disque débranché, dossier déplacé ou supprimé : l'interface propose d'en choisir un autre
         return Err(CmdError::new("missingLibrary", path));
     }
+    check_foreign_images(&root)?;
     let library = Library::open(&root)?;
     let snapshot = library.snapshot();
     *guard = Some(library);
+    drop(guard);
+    thumbs::clean(&state.thumbs_dir, &snapshot.icons);
     Ok(Some(snapshot))
 }
 
-/// Relit le dossier (fichiers ajoutés ou supprimés dans le Finder). `None` si rien n'a changé.
+/// Relit le dossier (fichiers ajoutés ou supprimés dans le Finder, changements d'un autre Mac). `None` si rien
+/// n'a changé, ou si une tâche longue occupe la bibliothèque : son bilan enverra de toute façon l'état à jour.
 #[tauri::command]
-fn rescan_library(state: State<'_, AppState>) -> CmdResult<Option<Snapshot>> {
-    with_library(&state, |lib| Ok(lib.rescan()?.then(|| lib.snapshot())))
+async fn rescan_library(app: tauri::AppHandle) -> CmdResult<Option<Snapshot>> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let mut guard = match state.library.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return Ok(None),
+        };
+        let library = guard.as_mut().ok_or_else(no_library)?;
+        Ok(library.rescan()?.then(|| library.snapshot()))
+    })
+    .await
+}
+
+/// Met des fichiers à la Corbeille, en une seule demande au Finder (récupérables avec « Remettre »).
+fn to_trash(files: &[PathBuf]) -> std::io::Result<()> {
+    // Par paquets : la longueur d'une commande est limitée
+    files.chunks(500).try_for_each(|chunk| trash::delete_all(chunk).map_err(std::io::Error::other))
 }
 
 #[derive(Serialize)]
@@ -252,11 +302,14 @@ async fn find_duplicates(state: State<'_, AppState>) -> CmdResult<Vec<DuplicateG
 
 /// Fusionne `others` dans `keep` (les autres fichiers vont à la Corbeille).
 #[tauri::command]
-fn merge_duplicates(state: State<'_, AppState>, keep: String, others: Vec<String>) -> CmdResult<Snapshot> {
-    with_library(&state, |lib| {
-        lib.merge(&keep, &others, |path| trash::delete(path).map_err(std::io::Error::other))?;
-        Ok(lib.snapshot())
+async fn merge_duplicates(app: tauri::AppHandle, keep: String, others: Vec<String>) -> CmdResult<Snapshot> {
+    blocking(move || {
+        with_library(&app.state::<AppState>(), |lib| {
+            lib.merge(&keep, &others, to_trash)?;
+            Ok(lib.snapshot())
+        })
     })
+    .await
 }
 
 /// « Ce ne sont pas des doublons » : ces icônes ne seront plus proposées ensemble.
@@ -526,31 +579,67 @@ async fn paste_icons(app: tauri::AppHandle, tags: Vec<String>, name: String) -> 
     .await
 }
 
+/// Une icône à remettre à une autre app : son contenu, et de quoi nommer sa copie.
+struct Outgoing {
+    id: String,
+    name: String,
+    modified: i64,
+    bytes: Vec<u8>,
+    format: glypho_core::format::Format,
+}
+
+impl Outgoing {
+    /// Au-delà, le glisser ou la copie mettrait trop de temps à démarrer.
+    const MAX: usize = 200;
+
+    fn collect(state: &AppState, ids: &[String]) -> CmdResult<Vec<Outgoing>> {
+        with_library(state, |lib| {
+            Ok(ids
+                .iter()
+                .take(Self::MAX)
+                .filter_map(|id| {
+                    let icon = lib.icon(id)?;
+                    let (name, modified) = (icon.name.clone(), icon.info.modified_ms);
+                    let (bytes, format) = lib.read(id).ok()?;
+                    Some(Outgoing { id: id.clone(), name, modified, bytes, format })
+                })
+                .collect())
+        })
+    }
+
+    /// Copie du fichier dans le cache, nommée comme l'icône (les fichiers de la bibliothèque ont un nom aléatoire).
+    fn copy_to(&self, root: &std::path::Path) -> glypho_core::Result<PathBuf> {
+        let choice = glypho_core::handoff::HandoffFormat::Original;
+        let dir = root.join(format!("{}-{}-{choice:?}-0", self.id, self.modified));
+        glypho_core::handoff::handoff_file(&self.bytes, self.format, &self.name, choice, 0, &dir)
+    }
+}
+
 /// Copie les icônes : fichiers (pour le Finder), PNG de 512 px et code SVG (pour Figma, Keynote…).
 #[tauri::command]
-async fn copy_icons(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<usize> {
-    let sources = with_library(&state, |lib| {
-        Ok(ids.iter().take(200).filter_map(|id| Some((lib.icon_path(id)?, lib.read(id).ok()?))).collect::<Vec<_>>())
-    })?;
-    let count = sources.len();
-    tauri::async_runtime::spawn_blocking(move || {
-        let copied: Vec<clipboard::Copied> = sources
+async fn copy_icons(app: tauri::AppHandle, ids: Vec<String>) -> CmdResult<usize> {
+    let root = quick::handoff_dir(&app)?;
+    blocking(move || {
+        let sources = Outgoing::collect(&app.state::<AppState>(), &ids)?;
+        let count = sources.len();
+        let copied = sources
             .into_iter()
             .enumerate()
-            .map(|(i, (path, (bytes, format)))| {
+            .map(|(i, icon)| {
+                let path = icon.copy_to(&root)?;
+                let Outgoing { bytes, format, .. } = icon;
                 // Rendus limités aux premières icônes : coller 200 PNG n'a pas de sens
                 let png = (i < 12)
                     .then(|| glypho_core::format::render_square(&bytes, format, 512).and_then(|img| glypho_core::format::png_bytes(&img)).ok())
                     .flatten();
                 let svg = format.is_vector().then(|| String::from_utf8(bytes).ok()).flatten();
-                clipboard::Copied { path, png, svg }
+                Ok(clipboard::Copied { path, png, svg })
             })
-            .collect();
+            .collect::<glypho_core::Result<Vec<_>>>()?;
         clipboard::write_icons(&copied);
+        Ok(count)
     })
     .await
-    .map_err(|e| CmdError::new("io", e))?;
-    Ok(count)
 }
 
 /// Texte du presse-papiers (coller dans un champ : les menus Copier / Coller sont ceux de Glypho).
@@ -581,7 +670,8 @@ fn expand_folders(paths: Vec<PathBuf>) -> Vec<PathBuf> {
                         .extension()
                         .and_then(|e| e.to_str())
                         .is_some_and(|e| glypho_core::format::IMPORT_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-                    !hidden && (p.is_dir() || image)
+                    // Un raccourci vers un dossier parent ferait tourner la recherche en rond
+                    !hidden && (image || (p.is_dir() && !p.is_symlink()))
                 })
                 .collect();
             out.extend(expand_folders(children));
@@ -599,11 +689,14 @@ fn rename_icon(state: State<'_, AppState>, id: String, name: String) -> CmdResul
 
 /// Met les fichiers à la Corbeille (récupérables depuis le Finder).
 #[tauri::command]
-fn delete_icons(state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Snapshot> {
-    with_library(&state, |lib| {
-        lib.delete(&ids, |path| trash::delete(path).map_err(std::io::Error::other))?;
-        Ok(lib.snapshot())
+async fn delete_icons(app: tauri::AppHandle, ids: Vec<String>) -> CmdResult<Snapshot> {
+    blocking(move || {
+        with_library(&app.state::<AppState>(), |lib| {
+            lib.delete(&ids, to_trash)?;
+            Ok(lib.snapshot())
+        })
     })
+    .await
 }
 
 #[tauri::command]
@@ -718,38 +811,16 @@ fn delete_search(state: State<'_, AppState>, id: String) -> CmdResult<Snapshot> 
 
 // --- Glisser depuis la grille --------------------------------------------------------------
 
-/// Au-delà, le glisser mettrait trop de temps à démarrer.
-const MAX_DRAGGED: usize = 200;
-
 /// Copie les fichiers à glisser dans le cache (jamais les originaux) et renvoie leurs chemins.
 #[tauri::command]
-async fn prepare_drag(app: tauri::AppHandle, state: State<'_, AppState>, ids: Vec<String>) -> CmdResult<Vec<String>> {
-    let sources = with_library(&state, |lib| {
-        Ok(ids
-            .iter()
-            .take(MAX_DRAGGED)
-            .filter_map(|id| {
-                let icon = lib.icon(id)?;
-                let (name, modified) = (icon.name.clone(), icon.info.modified_ms);
-                let (bytes, format) = lib.read(id).ok()?;
-                Some((id.clone(), name, modified, bytes, format))
-            })
-            .collect::<Vec<_>>())
-    })?;
+async fn prepare_drag(app: tauri::AppHandle, ids: Vec<String>) -> CmdResult<Vec<String>> {
     let root = quick::handoff_dir(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        sources
-            .into_iter()
-            .map(|(id, name, modified, bytes, format)| {
-                let choice = glypho_core::handoff::HandoffFormat::Original;
-                let dir = root.join(format!("{id}-{modified}-{choice:?}-0"));
-                glypho_core::handoff::handoff_file(&bytes, format, &name, choice, 0, &dir).map(|p| p.to_string_lossy().into_owned())
-            })
-            .collect::<glypho_core::Result<Vec<_>>>()
+    blocking(move || {
+        let sources = Outgoing::collect(&app.state::<AppState>(), &ids)?;
+        let paths = sources.iter().map(|icon| Ok(icon.copy_to(&root)?.to_string_lossy().into_owned())).collect::<glypho_core::Result<Vec<_>>>()?;
+        Ok(paths)
     })
     .await
-    .map_err(|e| CmdError::new("io", e))?
-    .map_err(CmdError::from)
 }
 
 /// Commence le glisser (commande synchrone : sur le fil principal, bouton de la souris enfoncé).
@@ -855,21 +926,24 @@ async fn export_pack(state: State<'_, AppState>, ids: Vec<String>, options: glyp
     if !options.sprite && options.xcassets.is_none() && options.react.is_none() {
         return Err(CmdError::new("nothingToExport", ""));
     }
-    let icons = with_library(&state, |lib| {
-        Ok(ids
-            .iter()
-            .filter_map(|id| {
-                let icon = lib.icon(id)?;
-                let (bytes, format) = lib.read(id).ok()?;
-                Some(glypho_core::pack::PackIcon { name: icon.name.clone(), bytes, format })
-            })
-            .collect::<Vec<_>>())
+    // Un fichier illisible (pas encore téléchargé d'iCloud…) est signalé dans le bilan, pas oublié en silence
+    let (icons, unreadable) = with_library(&state, |lib| {
+        let (mut icons, mut unreadable) = (Vec::new(), Vec::new());
+        for icon in ids.iter().filter_map(|id| lib.icon(id)) {
+            match lib.read(&icon.id) {
+                Ok((bytes, format)) => icons.push(glypho_core::pack::PackIcon { name: icon.name.clone(), bytes, format }),
+                Err(e) => unreadable.push((icon.name.clone(), e.code().to_string())),
+            }
+        }
+        Ok((icons, unreadable))
     })?;
     let dest = PathBuf::from(dest);
-    tauri::async_runtime::spawn_blocking(move || glypho_core::pack::export_pack(&icons, &options, &dest))
-        .await
-        .map_err(|e| CmdError::new("io", e))?
-        .map_err(CmdError::from)
+    blocking(move || {
+        let mut report = glypho_core::pack::export_pack(&icons, &options, &dest)?;
+        report.failed.extend(unreadable);
+        Ok(report)
+    })
+    .await
 }
 
 // --- Mises à jour ------------------------------------------------------------------------
@@ -883,16 +957,27 @@ struct UpdateInfo {
     notes: String,
 }
 
+/// Erreur de l'updater : réseau, signature ou installation.
+fn update_error(e: tauri_plugin_updater::Error) -> CmdError {
+    use tauri_plugin_updater::Error as E;
+    match e {
+        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound => CmdError::new("updateNetwork", e),
+        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) => CmdError::new("updateSignature", e),
+        E::Io(e) => e.into(),
+        e => CmdError::new("update", e),
+    }
+}
+
 /// Cherche une mise à jour (fichier `latest.json` de la dernière release GitHub).
 #[tauri::command]
 async fn check_update(app: tauri::AppHandle) -> CmdResult<Option<UpdateInfo>> {
     use tauri_plugin_updater::UpdaterExt;
     let update = app
         .updater()
-        .map_err(|e| CmdError::new("update", e))?
+        .map_err(update_error)?
         .check()
         .await
-        .map_err(|e| CmdError::new("update", e))?;
+        .map_err(update_error)?;
     Ok(update.map(|u| UpdateInfo { version: u.version, notes: u.body.unwrap_or_default() }))
 }
 
@@ -903,12 +988,12 @@ async fn install_update(app: tauri::AppHandle) -> CmdResult<()> {
     use tauri_plugin_updater::UpdaterExt;
     let update = app
         .updater()
-        .map_err(|e| CmdError::new("update", e))?
+        .map_err(update_error)?
         .check()
         .await
-        .map_err(|e| CmdError::new("update", e))?
+        .map_err(update_error)?
         .ok_or_else(|| CmdError::new("noUpdate", ""))?;
-    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| CmdError::new("update", e))?;
+    update.download_and_install(|_, _| {}, || {}).await.map_err(update_error)?;
     app.restart()
 }
 

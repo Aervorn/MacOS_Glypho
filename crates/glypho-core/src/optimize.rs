@@ -1,6 +1,7 @@
 //! Optimisation de la taille des fichiers : images trop grandes réduites, PNG réencodés au plus compact,
 //! SVG débarrassés de leurs commentaires et métadonnées. Le résultat n'est gardé que s'il est
-//! nettement plus léger ; l'original est alors mis à la Corbeille par la bibliothèque.
+//! nettement plus léger ; l'original est alors mis à la Corbeille par la bibliothèque. Une image animée n'est
+//! jamais touchée : réencodée, elle ne garderait que sa première image.
 
 use std::io::Cursor;
 
@@ -21,14 +22,35 @@ const MIN_GAIN: f64 = 0.05;
 const JPEG_QUALITY: u8 = 85;
 
 /// Version plus légère du fichier, avec son format (un BMP ou un TIFF devient un PNG). `None` si le format
-/// n'est pas géré (GIF animé, ICO et ICNS : plusieurs images) ou s'il n'y a rien à gagner.
+/// n'est pas géré (GIF, ICO et ICNS : plusieurs images), si l'image est animée ou s'il n'y a rien à gagner.
 pub fn optimize(bytes: &[u8], format: Format, max_side: u32) -> Result<Option<(Vec<u8>, Format)>> {
     let result = match format {
         Format::Svg => minify_svg(bytes).map(|b| (b, Format::Svg)),
+        _ if animated(bytes, format) => None,
         Format::Png | Format::Jpeg | Format::Webp | Format::Bmp | Format::Tiff => Some(raster(bytes, format, max_side)?),
         Format::Gif | Format::Ico | Format::Icns => None,
     };
     Ok(result.filter(|(new, _)| (new.len() as f64) <= bytes.len() as f64 * (1.0 - MIN_GAIN)))
+}
+
+/// PNG (APNG) ou WebP animé ? L'annonce de l'animation précède toujours la première image.
+fn animated(bytes: &[u8], format: Format) -> bool {
+    match format {
+        Format::Png => {
+            let mut at = 8;
+            while let Some(header) = bytes.get(at..at + 8) {
+                match &header[4..] {
+                    b"acTL" => return true,
+                    b"IDAT" => return false,
+                    _ => at += 12 + u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize,
+                }
+            }
+            false
+        }
+        // En-tête étendu (VP8X) : le deuxième bit des indicateurs annonce une animation
+        Format::Webp => bytes.get(12..16) == Some(b"VP8X") && bytes.get(20).is_some_and(|flags| flags & 0b10 != 0),
+        _ => false,
+    }
 }
 
 fn raster(bytes: &[u8], format: Format, max_side: u32) -> Result<(Vec<u8>, Format)> {
@@ -38,18 +60,22 @@ fn raster(bytes: &[u8], format: Format, max_side: u32) -> Result<(Vec<u8>, Forma
         let (w, h) = (img.width() as f64 * max_side as f64 / side as f64, img.height() as f64 * max_side as f64 / side as f64);
         img = imageops::resize(&img, (w.round() as u32).max(1), (h.round() as u32).max(1), imageops::FilterType::Lanczos3);
     }
+    let profile = format::rgb_profile(bytes);
     // Un JPEG reste un JPEG (pas de transparence à garder) ; tout le reste devient un PNG
     if format == Format::Jpeg {
-        Ok((encode_jpeg(&img)?, Format::Jpeg))
+        Ok((encode_jpeg(&img, profile)?, Format::Jpeg))
     } else {
-        Ok((encode_png(&img)?, Format::Png))
+        Ok((encode_png(&img, profile)?, Format::Png))
     }
 }
 
-fn encode_png(img: &RgbaImage) -> Result<Vec<u8>> {
+fn encode_png(img: &RgbaImage, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let opaque = img.pixels().all(|p| p[3] == 255);
     let mut out = Vec::new();
-    let encoder = PngEncoder::new_with_quality(Cursor::new(&mut out), CompressionType::Best, PngFilter::Adaptive);
+    let mut encoder = PngEncoder::new_with_quality(Cursor::new(&mut out), CompressionType::Best, PngFilter::Adaptive);
+    if let Some(profile) = profile {
+        encoder.set_icc_profile(profile).map_err(|e| Error::Encode(e.to_string()))?;
+    }
     let written = if opaque {
         // Sans transparence, trois canaux suffisent
         let rgb: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
@@ -61,10 +87,14 @@ fn encode_png(img: &RgbaImage) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-fn encode_jpeg(img: &RgbaImage) -> Result<Vec<u8>> {
+fn encode_jpeg(img: &RgbaImage, profile: Option<Vec<u8>>) -> Result<Vec<u8>> {
     let rgb: Vec<u8> = img.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(Cursor::new(&mut out), JPEG_QUALITY)
+    let mut encoder = JpegEncoder::new_with_quality(Cursor::new(&mut out), JPEG_QUALITY);
+    if let Some(profile) = profile {
+        encoder.set_icc_profile(profile).map_err(|e| Error::Encode(e.to_string()))?;
+    }
+    encoder
         .write_image(&rgb, img.width(), img.height(), ExtendedColorType::Rgb8)
         .map_err(|e| Error::Encode(e.to_string()))?;
     Ok(out)
@@ -185,7 +215,7 @@ mod tests {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
         });
-        let jpeg = encode_jpeg(&img).unwrap();
+        let jpeg = encode_jpeg(&img, None).unwrap();
         let (_, format) = optimize(&jpeg, Format::Jpeg, 300).unwrap().expect("réduit");
         assert_eq!(format, Format::Jpeg);
     }
@@ -224,5 +254,42 @@ mod tests {
     fn broken_svg_is_not_touched() {
         let svg = format!("<svg><!-- {} --><rect", "x".repeat(300));
         assert!(optimize(svg.as_bytes(), Format::Svg, DEFAULT_MAX_SIDE).unwrap().is_none());
+    }
+
+    #[test]
+    fn animations_are_left_alone() {
+        // Un bloc `acTL` glissé juste après l'en-tête : un PNG animé
+        let mut apng = noisy_png(600);
+        assert!(optimize(&apng, Format::Png, 128).unwrap().is_some());
+        apng.splice(33..33, [0, 0, 0, 8, b'a', b'c', b'T', b'L', 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(optimize(&apng, Format::Png, 128).unwrap().is_none());
+
+        let webp = |flags: u8| [b"RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0".as_slice(), &[flags, 0, 0, 0]].concat();
+        assert!(animated(&webp(0b10), Format::Webp) && !animated(&webp(0b1_0000), Format::Webp));
+    }
+
+    #[test]
+    fn colour_profiles_are_kept() {
+        let mut profile = vec![0u8; 128];
+        profile[16..20].copy_from_slice(b"RGB ");
+        let img = format::decode(&noisy_png(600), Format::Png).unwrap();
+        let png = encode_png(&img, Some(profile.clone())).unwrap();
+        let (new, _) = optimize(&png, Format::Png, 128).unwrap().unwrap();
+        assert_eq!(format::rgb_profile(&new), Some(profile.clone()));
+        // Un profil de gris ne va pas avec des pixels RVB
+        profile[16..20].copy_from_slice(b"GRAY");
+        let png = encode_png(&img, Some(profile)).unwrap();
+        assert_eq!(format::rgb_profile(&png), None);
+    }
+
+    #[test]
+    fn an_optimized_photo_stays_the_right_way_up() {
+        let (w, h) = {
+            let (bytes, _) = raster(&format::tests::turned_jpeg(), Format::Jpeg, 20).unwrap();
+            let img = format::decode(&bytes, Format::Jpeg).unwrap();
+            assert!(img.get_pixel(5, 2)[0] > 180, "le rouge reste en haut");
+            img.dimensions()
+        };
+        assert_eq!((w, h), (10, 20));
     }
 }

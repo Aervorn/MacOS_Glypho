@@ -285,7 +285,8 @@ export const api = {
   openUrl: (url: string) => invoke<void>("open_url", { url }),
   fontFamilies: () => invoke<string[]>("font_families"),
 
-  openLibrary: (path: string) => invoke<Snapshot>("open_library", { path }),
+  /** `confirmed` : accepte que les images déjà dans `Icons/` soient renommées (sinon, erreur `existingImages`) */
+  openLibrary: (path: string, confirmed = false) => invoke<Snapshot>("open_library", { path, confirmed }),
   librarySnapshot: () => invoke<Snapshot | null>("library_snapshot"),
   rescan: () => invoke<Snapshot | null>("rescan_library"),
   importIcons: (paths: string[], tags: string[]) => invoke<ImportResult>("import_icons", { paths, tags }),

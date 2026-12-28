@@ -15,7 +15,7 @@ pub struct Icon {
     pub id: String,
     /// Nom du fichier dans `Icons/` (sans dossier).
     pub file: String,
-    /// Nom affiché ; renommer l'icône renomme aussi le fichier.
+    /// Nom affiché, indépendant du fichier (dont le nom est aléatoire).
     pub name: String,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -62,7 +62,7 @@ pub struct FileInfo {
     /// Clarté du dessin : absente pour une fiche d'une version précédente (calculée à l'ouverture).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tone: Option<Tone>,
-    /// Empreinte visuelle (32 chiffres hexadécimaux) : repère les icônes presque identiques (même dessin,
+    /// Empreinte visuelle (préfixe de version, puis chiffres hexadécimaux) : repère les icônes presque identiques (même dessin,
     /// autre taille ou autre format). Voir `duplicates`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<String>,

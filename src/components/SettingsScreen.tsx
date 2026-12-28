@@ -4,6 +4,7 @@ import { FolderOpen, Library, RefreshCw, Search, Settings2, type LucideIcon } fr
 import { api, type Prefs, type QuickStatus } from "../api";
 import { shortcutFromEvent, shortcutText } from "../shortcut";
 import type { LangChoice } from "../i18n";
+import Segmented from "./Segmented";
 import { THEMES, THEME_ACCENTS, type Appearance, type Theme } from "../theme";
 import styles from "./SettingsScreen.module.css";
 
@@ -140,7 +141,8 @@ function GeneralSettings({ prefs, onPrefs, language, onLanguage }: Props) {
     <>
       <Group title={t("settings.appearance")} footer={t("settings.appearanceHelp")}>
         <Row label={t("settings.appearance")}>
-          <Choice<Appearance>
+          <Segmented<Appearance>
+            label={t("settings.appearance")}
             value={prefs.appearance}
             options={[
               ["system", t("settings.appearanceSystem")],
@@ -167,8 +169,12 @@ function GeneralSettings({ prefs, onPrefs, language, onLanguage }: Props) {
             <span className={styles.themeName}>{themeLabel(prefs.theme)}</span>
           </span>
         </Row>
+      </Group>
+
+      <Group>
         <Row label={t("settings.language")}>
-          <Choice<LangChoice>
+          <Segmented<LangChoice>
+            label={t("settings.language")}
             value={language}
             options={[
               ["system", t("settings.languageSystem")],
@@ -224,7 +230,7 @@ function LibrarySettings({ prefs, onPrefs, libraryPath, stats, onChangeLibrary, 
         <div className={styles.path} title={libraryPath ?? undefined}>
           {libraryPath ? tildePath(libraryPath) : "—"}
         </div>
-        <p className={styles.muted}>{t("settings.libraryStats", { icons: stats.icons, tags: stats.tags })}</p>
+        <p className={styles.muted}>{t("sidebar.summaryIcons", { count: stats.icons })}, {t("sidebar.summaryTags", { count: stats.tags })}</p>
         <div className={styles.inline}>
           <button className="button" onClick={onRevealLibrary} disabled={!libraryPath}>
             <FolderOpen size={13} /> {t("settings.libraryReveal")}

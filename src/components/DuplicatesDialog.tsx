@@ -65,7 +65,9 @@ export default function DuplicatesDialog(p: Props) {
             <section key={group.ids.join()} className={styles.group}>
               <div className={styles.cards}>
                 {group.ids.map((id) => {
-                  const icon = p.icons.get(id)!;
+                  const icon = p.icons.get(id);
+                  // Icône retirée entre-temps (fusionnée, ou supprimée dans le Finder)
+                  if (!icon) return null;
                   const kept = id === group.keep;
                   return (
                     <button key={id} type="button" className={kept ? styles.cardKept : styles.card} onClick={() => choose(index, id)} aria-pressed={kept} title={icon.name}>
