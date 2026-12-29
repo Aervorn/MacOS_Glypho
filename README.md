@@ -199,7 +199,12 @@ Glypho collects nothing and sends nothing about you: no account, no analytics, n
 
 ## 🔄 Updating
 
-Glypho checks for a new version at launch (or Glypho menu › **Check for Updates…**) and shows what's new **in the language you chose**. Updates are signed, and Glypho refuses any file that wasn't signed by the author.
+Glypho checks for a new version each time it opens, then every 24 hours. No window opens by itself: the **Updates** row at the bottom of the sidebar shows a dot and the new version number. Click it to read what's new **in the language you chose**, then **Install and restart**.
+
+To check yourself, click that row, use the Glypho menu › **Check for Updates…**, or **Check now** in Settings › Updates, where you can also turn off the automatic check.
+
+> [!NOTE]
+> Nothing is installed without your consent. Updates are signed, and Glypho refuses any file that wasn't signed by the author.
 
 ## ⌨️ Keyboard shortcuts
 
@@ -225,6 +230,12 @@ Glypho checks for a new version at launch (or Glypho menu › **Check for Update
 | ⌘-click / ⇧-click | Add to the selection / select a range |
 
 ## 📝 Changelog
+
+### 0.4.0
+- **Updates**: Glypho now checks each time it opens, then every 24 hours, even after the Mac has been asleep. Your previous choice about automatic checks is kept.
+- **Updates**: the sidebar row shows the progress of the download, and Settings show the date of the last check.
+- Improvement: **Check for Updates…** is now right below **About Glypho** in the menu.
+- **Security**: the interface can only load its own code, and only talks to the app itself. Online icon previews still come straight from their sites.
 
 ### 0.3.1
 - New: in Settings, **Appearance** and **Language** are picked in one click. The first choice is called **System** in both: it follows macOS (French, otherwise English for the language).

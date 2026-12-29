@@ -9,8 +9,8 @@
 # Prérequis : rustup, pnpm, et le certificat « Aervorn Code Signing » dans le trousseau.
 # Usage     : ./scripts/make-test-dmg.sh
 #
-# Les mises à jour automatiques de cette version proposent la version publiée (même adresse) :
-# ne les installe pas sur la version de test. Pas de notarisation : au premier lancement,
+# Cette version ne cherche pas de mise à jour (identifiant en « .test », voir aervorn-ui).
+# Pas de notarisation : au premier lancement,
 # Réglages Système › Confidentialité et sécurité › Ouvrir quand même.
 
 set -euo pipefail

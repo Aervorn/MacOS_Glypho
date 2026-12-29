@@ -206,7 +206,6 @@ export interface Prefs {
   macosiconsKey: string;
   /** Derniers choix de l'export en pack */
   pack: PackChoices;
-  autoCheckUpdates: boolean;
   export: ExportOptions;
 }
 
@@ -228,7 +227,6 @@ export const DEFAULT_PREFS: Prefs = {
   onlineSource: "selfhst",
   macosiconsKey: "",
   pack: DEFAULT_PACK,
-  autoCheckUpdates: true,
   export: { svg: false, pngSizes: [256], ico: false, icns: false, vectorize: false },
 };
 
@@ -254,11 +252,6 @@ export interface AppInfo {
   version: string;
 }
 
-export interface UpdateInfo {
-  version: string;
-  notes: string;
-}
-
 /** Erreur renvoyée par Rust : `code` est traduit (errors.<code>), `message` est technique. */
 export interface CmdError {
   code: string;
@@ -274,9 +267,6 @@ export function iconUrl(icon: Icon, size?: number): string {
   const query = `v=${icon.info.modifiedMs}${size ? `&s=${size}` : ""}`;
   return `glypho://localhost/${encodeURIComponent(icon.id)}?${query}`;
 }
-
-/** Pas de recherche de mise à jour en développement : l'app lancée par `tauri dev` ne doit pas se faire remplacer par la release. */
-export const updatesEnabled = !import.meta.env.DEV;
 
 export const api = {
   appInfo: () => invoke<AppInfo>("app_info"),
@@ -340,7 +330,4 @@ export const api = {
   quickPrepare: (id: string, format: HandoffFormat, pngSize: number) => invoke<string>("quick_prepare", { id, format, pngSize }),
   quickDrag: (id: string, path: string) => invoke<void>("quick_drag", { id, path }),
   quickCopy: (path: string) => invoke<void>("quick_copy", { path }),
-
-  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
-  installUpdate: () => invoke<void>("install_update"),
 };

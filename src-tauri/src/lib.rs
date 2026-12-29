@@ -946,64 +946,15 @@ async fn export_pack(state: State<'_, AppState>, ids: Vec<String>, options: glyp
     .await
 }
 
-// --- Mises à jour ------------------------------------------------------------------------
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateInfo {
-    version: String,
-    /// Notes de version, en anglais et en français (sections `<!-- lang:xx -->`) : l'interface
-    /// affiche celles de la langue choisie.
-    notes: String,
-}
-
-/// Erreur de l'updater : réseau, signature ou installation.
-fn update_error(e: tauri_plugin_updater::Error) -> CmdError {
-    use tauri_plugin_updater::Error as E;
-    match e {
-        E::Reqwest(_) | E::Network(_) | E::ReleaseNotFound => CmdError::new("updateNetwork", e),
-        E::Minisign(_) | E::Base64(_) | E::SignatureUtf8(_) => CmdError::new("updateSignature", e),
-        E::Io(e) => e.into(),
-        e => CmdError::new("update", e),
-    }
-}
-
-/// Cherche une mise à jour (fichier `latest.json` de la dernière release GitHub).
-#[tauri::command]
-async fn check_update(app: tauri::AppHandle) -> CmdResult<Option<UpdateInfo>> {
-    use tauri_plugin_updater::UpdaterExt;
-    let update = app
-        .updater()
-        .map_err(update_error)?
-        .check()
-        .await
-        .map_err(update_error)?;
-    Ok(update.map(|u| UpdateInfo { version: u.version, notes: u.body.unwrap_or_default() }))
-}
-
-/// Télécharge et installe la mise à jour (signature vérifiée avec la clé publique de
-/// `tauri.conf.json`), puis relance l'app.
-#[tauri::command]
-async fn install_update(app: tauri::AppHandle) -> CmdResult<()> {
-    use tauri_plugin_updater::UpdaterExt;
-    let update = app
-        .updater()
-        .map_err(update_error)?
-        .check()
-        .await
-        .map_err(update_error)?
-        .ok_or_else(|| CmdError::new("noUpdate", ""))?;
-    update.download_and_install(|_, _| {}, || {}).await.map_err(update_error)?;
-    app.restart()
-}
-
 // --- Démarrage ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // Mises à jour : cherchées et installées par l'interface (`src/updater.ts`)
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(quick::shortcut_plugin())
         // Images des icônes : glypho://localhost/<id>?v=<date de modification>&s=<taille>
         .register_asynchronous_uri_scheme_protocol("glypho", |ctx, request, responder| {
@@ -1075,8 +1026,6 @@ pub fn run() {
             merge_duplicates,
             keep_apart,
             export_pack,
-            check_update,
-            install_update,
             quick::quick_status,
             quick::set_quick,
             quick::quick_suspend,

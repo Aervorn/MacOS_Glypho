@@ -299,7 +299,7 @@
   color: var(--text-tertiary);
 }
 
-/* Pied : réglages, version, résumé de la bibliothèque */
+/* Pied : réglages, mises à jour, résumé de la bibliothèque */
 .footer {
   display: flex;
   flex: none;
@@ -315,22 +315,6 @@
 .footerRow:hover,
 .footerRow.selected {
   color: var(--text);
-}
-
-/* Mise à jour disponible : la ligne prend la couleur du thème, avec un point */
-.update,
-.update:hover {
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.updateDot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin: 0 4px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 
 .summary {

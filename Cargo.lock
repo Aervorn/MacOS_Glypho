@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "glypho"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "glypho-core",
  "objc2",
@@ -1437,6 +1437,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-global-shortcut",
+ "tauri-plugin-process",
  "tauri-plugin-updater",
  "trash",
  "ureq",
@@ -1444,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "glypho-core"
-version = "0.3.1"
+version = "0.4.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4193,6 +4194,16 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-process"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "74ae3d8549ae564c0397377373e262f340908eb23a5b9fbe03f2a00007dc0038"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Library, RefreshCw, Search, Settings2, type LucideIcon } from "lucide-react";
+import { FolderOpen, Library, Search, Settings2, type LucideIcon } from "lucide-react";
+import { UpdateSettings } from "aervorn-ui";
 import { api, type Prefs, type QuickStatus } from "../api";
 import { shortcutFromEvent, shortcutText } from "../shortcut";
 import type { LangChoice } from "../i18n";
+import { updater } from "../updater";
 import Segmented from "./Segmented";
 import { THEMES, THEME_ACCENTS, type Appearance, type Theme } from "../theme";
 import styles from "./SettingsScreen.module.css";
@@ -13,12 +15,10 @@ interface Props {
   onPrefs: (patch: Partial<Prefs>) => void;
   language: LangChoice;
   onLanguage: (choice: LangChoice) => void;
-  version: string | null;
   libraryPath: string | null;
   stats: { icons: number; tags: number };
   onChangeLibrary: () => void;
   onRevealLibrary: () => void;
-  onCheckUpdate: () => void;
   onClose: () => void;
 }
 
@@ -61,9 +61,7 @@ export default function SettingsScreen(p: Props) {
             <Panel title={t("settings.section_library")} icon={Library} tint="var(--settings-purple)">
               <LibrarySettings {...p} />
             </Panel>
-            <Panel title={t("settings.section_updates")} icon={RefreshCw} tint="var(--settings-green)">
-              <UpdateSettings {...p} />
-            </Panel>
+            <UpdateSettings updater={updater} />
           </div>
         </div>
       </div>
@@ -308,24 +306,6 @@ function QuickSettings() {
         )}
       </Row>
       {status.error && <p className={styles.warning}>{t("settings.quickError")}</p>}
-    </Group>
-  );
-}
-
-function UpdateSettings({ prefs, onPrefs, version, onCheckUpdate }: Props) {
-  const { t } = useTranslation();
-  return (
-    <Group footer={t("settings.updatesHelp")}>
-      <label className={styles.toggle}>
-        <input type="checkbox" checked={prefs.autoCheckUpdates} onChange={(e) => onPrefs({ autoCheckUpdates: e.target.checked })} />
-        <span>{t("settings.autoCheck")}</span>
-      </label>
-      <p className={styles.muted}>{t("settings.version", { version: version ?? "—" })}</p>
-      <div className={styles.inline}>
-        <button className="button" onClick={onCheckUpdate}>
-          {t("settings.checkNow")}
-        </button>
-      </div>
     </Group>
   );
 }

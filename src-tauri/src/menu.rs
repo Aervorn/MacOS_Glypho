@@ -148,10 +148,10 @@ pub fn install<R: Runtime>(app: &AppHandle<R>, lang: &str) -> tauri::Result<()> 
 
     let app_menu = SubmenuBuilder::new(app, "Glypho")
         .item(&item("about", t.about, None)?)
+        .item(&item("check_update", t.check_update, None)?)
         .separator()
         // ⌘, ouvre les réglages, comme dans toutes les apps du Mac
         .item(&item("settings", t.settings, Some("CmdOrCtrl+,"))?)
-        .item(&item("check_update", t.check_update, None)?)
         .separator()
         .services_with_text(t.services)
         .separator()

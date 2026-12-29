@@ -199,7 +199,12 @@ Glypho ne collecte rien et n'envoie rien sur toi : pas de compte, pas de statist
 
 ## 🔄 Mises à jour
 
-Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Rechercher les mises à jour…**) et affiche les nouveautés **dans la langue que tu as choisie**. Les mises à jour sont signées, et Glypho refuse tout fichier qui n'a pas été signé par l'auteur.
+Glypho cherche une nouvelle version à chaque lancement, puis toutes les 24 heures. Aucune fenêtre ne s'ouvre toute seule : la ligne **Mises à jour**, en bas de la barre latérale, affiche un point et le numéro de la nouvelle version. Clique dessus pour lire les nouveautés **dans la langue que tu as choisie**, puis sur **Installer et relancer**.
+
+Pour chercher toi-même, clique sur cette ligne, passe par le menu Glypho › **Rechercher les mises à jour…**, ou par **Rechercher maintenant** dans Réglages › Mises à jour, où tu peux aussi couper la recherche automatique.
+
+> [!NOTE]
+> Rien ne s'installe sans ton accord. Les mises à jour sont signées, et Glypho refuse tout fichier qui n'a pas été signé par l'auteur.
 
 ## ⌨️ Raccourcis clavier
 
@@ -225,6 +230,12 @@ Glypho cherche une nouvelle version au lancement (ou menu Glypho › **Recherche
 | ⌘-clic / ⇧-clic | Ajouter à la sélection / sélectionner une plage |
 
 ## 📝 Historique des versions
+
+### 0.4.0
+- **Mises à jour** : Glypho cherche maintenant une nouvelle version à chaque lancement, puis toutes les 24 heures, même après une veille du Mac. Ton ancien choix pour la recherche automatique est gardé.
+- **Mises à jour** : la ligne de la barre latérale montre l'avancement du téléchargement, et les Réglages affichent la date de la dernière recherche.
+- Amélioration : **Rechercher les mises à jour…** est maintenant juste sous **À propos de Glypho** dans le menu.
+- **Sécurité** : l'interface ne peut charger que son propre code et ne communique qu'avec l'app. Les aperçus de la recherche en ligne viennent toujours directement de leurs sites.
 
 ### 0.3.1
 - Nouveau : dans les Réglages, l'**Apparence** et la **Langue** se choisissent d'un clic. Le premier choix s'appelle **Système** dans les deux : il suit macOS (français, sinon anglais pour la langue).

@@ -1,11 +1,12 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChartColumn, ChevronDown, ChevronRight, Clock, FolderSearch, FolderOpen, FolderPlus, Hash, LayoutGrid, Plus, RefreshCw, Search, Settings, Star, X } from "lucide-react";
-import { updatesEnabled, type Icon, type SavedSearch, type Tag } from "../api";
+import { ChartColumn, ChevronDown, ChevronRight, Clock, FolderSearch, FolderOpen, FolderPlus, Hash, LayoutGrid, Plus, Search, Settings, Star, X } from "lucide-react";
+import type { Icon, SavedSearch, Tag } from "../api";
 import { FORMAT_GROUPS, sameView, type countViews, type View } from "../library";
 import { dropOnTag, tagRows, type TagDrop, type TagRow } from "../tags";
+import { updater } from "../updater";
 import TagSymbol from "./TagSymbol";
-import { Keys } from "aervorn-ui";
+import { Keys, UpdateRow } from "aervorn-ui";
 import styles from "./Sidebar.module.css";
 
 /** Écran affiché à la place de la grille */
@@ -19,7 +20,6 @@ interface Props {
   view: View;
   libraryName: string;
   query: string;
-  version: string | null;
   screen: Screen;
   /** Des icônes sont en train d'être glissées : les tags et les favoris deviennent des cibles. */
   dragging: boolean;
@@ -42,11 +42,6 @@ interface Props {
   onRevealLibrary: () => void;
   onStats: () => void;
   onSettings: () => void;
-  /** Mise à jour trouvée (version), ou null. */
-  updateVersion: string | null;
-  /** Une recherche vient d'aboutir sans rien trouver. */
-  upToDate: boolean;
-  onCheckUpdate: () => void;
 }
 
 type Where = "before" | "inside" | "after";
@@ -54,7 +49,7 @@ type Where = "before" | "inside" | "after";
 type TagDrag = { id: string; startX: number; startY: number; active: boolean; over: { id: string; where: Where | "root" } | null; drop: TagDrop | null };
 
 /** Barre latérale, sur le modèle de Nuvora : recherche en haut, sections en capitales (les tags sont les
- * dossiers de la bibliothèque), et en bas les réglages, la version et un résumé de la bibliothèque. */
+ * dossiers de la bibliothèque), et en bas les réglages, les mises à jour et un résumé de la bibliothèque. */
 const Sidebar = forwardRef<HTMLInputElement, Props>(function Sidebar(p, searchRef) {
   const { t } = useTranslation();
   const [drag, setDrag] = useState<TagDrag | null>(null);
@@ -262,7 +257,7 @@ const Sidebar = forwardRef<HTMLInputElement, Props>(function Sidebar(p, searchRe
         )}
       </nav>
 
-      {/* Statistiques, réglages, version, puis le résumé de la bibliothèque (un clic l'affiche dans le Finder) */}
+      {/* Statistiques, réglages, mises à jour, puis le résumé de la bibliothèque (un clic l'affiche dans le Finder) */}
       <div className={styles.footer}>
         <button className={`${styles.row} ${styles.footerRow} ${p.screen === "stats" ? styles.selected : ""}`} onClick={p.onStats}>
           <ChartColumn size={15} strokeWidth={1.75} />
@@ -273,29 +268,7 @@ const Sidebar = forwardRef<HTMLInputElement, Props>(function Sidebar(p, searchRe
           <span className={styles.name}>{t("sidebar.settings")}</span>
           <Keys combo="⌘," />
         </button>
-        {!updatesEnabled ? (
-          <div className={`${styles.row} ${styles.footerRow}`}>
-            <RefreshCw size={15} strokeWidth={1.75} />
-            <span className={styles.name}>{t("sidebar.version")}</span>
-            {p.version && <span className={styles.count}>{p.version}</span>}
-          </div>
-        ) : (
-        <button
-          className={`${styles.row} ${styles.footerRow} ${p.updateVersion ? styles.update : ""}`}
-          onClick={p.onCheckUpdate}
-          title={p.version ? `${t("sidebar.version")} ${p.version}` : t("sidebar.checkUpdates")}
-        >
-          {p.updateVersion ? <i className={styles.updateDot} /> : <RefreshCw size={15} strokeWidth={1.75} />}
-          <span className={styles.name}>
-            {p.updateVersion
-              ? t("sidebar.updateAvailable", { version: p.updateVersion })
-              : p.upToDate
-                ? t("sidebar.upToDate")
-                : t("sidebar.update")}
-          </span>
-          {!p.updateVersion && p.version && <span className={styles.count}>{p.version}</span>}
-        </button>
-        )}
+        <UpdateRow updater={updater} />
         <button className={styles.summary} onClick={p.onRevealLibrary} title={t("sidebar.reveal")}>
           <span className={styles.summaryBadge}>Gl</span>
           <span className={styles.summaryText}>

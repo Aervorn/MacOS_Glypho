@@ -3,14 +3,15 @@ import { useTranslation } from "react-i18next";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
-import { Toaster, showToast } from "aervorn-ui";
+import { Toaster, UpdateDialog, showToast, useUpdater } from "aervorn-ui";
 import { Copy, CornerLeftUp, Download, Eye, FolderPlus, FolderSearch, Minimize2, Package, Palette, Pencil, Plus, Star, TagIcon, Trash2 } from "lucide-react";
-import { api, updatesEnabled, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag, type UpdateInfo } from "./api";
+import { api, DEFAULT_PREFS, isCmdError, type AppInfo, type ExportOptions, type Icon, type DuplicateGroup, type ImportResult, type MetaPatch, type PackOptions, type Prefs, type Progress, type SavedSearch, type Snapshot, type Tag } from "./api";
 import { errorMessage } from "./errors";
 import { countViews, formatBytes, sameView, searchView, visibleIcons, type View } from "./library";
 import { applyTheme, migrateTheme } from "./theme";
 import { initialLangChoice, setLang, type LangChoice } from "./i18n";
 import { tagRows, tagScope, type TagDrop } from "./tags";
+import { setPreviousAuto, updater } from "./updater";
 import Sidebar, { type Screen } from "./components/Sidebar";
 import StatsScreen from "./components/StatsScreen";
 import Toolbar, { THUMB_MAX, THUMB_MIN } from "./components/Toolbar";
@@ -29,7 +30,6 @@ import TagSymbol from "./components/TagSymbol";
 import ExportDialog from "./components/ExportDialog";
 import SettingsScreen from "./components/SettingsScreen";
 import AboutDialog, { REPOSITORY } from "./components/AboutDialog";
-import UpdateDialog from "./components/UpdateDialog";
 import PreviewOverlay from "./components/PreviewOverlay";
 import styles from "./App.module.css";
 
@@ -83,10 +83,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen>(null);
   const [language, setLanguage] = useState<LangChoice>(initialLangChoice);
   const [showAbout, setShowAbout] = useState(false);
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
-  // La fenêtre de mise à jour ne s'ouvre que sur demande ; au lancement, seule la barre latérale l'indique.
-  const [updateOpen, setUpdateOpen] = useState(false);
-  const [upToDate, setUpToDate] = useState(false);
+  const { dialogOpen: updateOpen } = useUpdater(updater);
   const [preview, setPreview] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
   /** Tâche longue en cours (import, favicons, optimisation) : barre de progression plein écran */
@@ -104,7 +101,8 @@ export default function App() {
     (async () => {
       try {
         const s = await api.settings();
-        const saved = (s.prefs ?? {}) as Partial<Prefs> & { accent?: string };
+        const saved = (s.prefs ?? {}) as Partial<Prefs> & { accent?: string; autoCheckUpdates?: boolean };
+        setPreviousAuto(saved.autoCheckUpdates);
         const loaded: Prefs = {
           ...DEFAULT_PREFS,
           ...saved,
@@ -144,15 +142,8 @@ export default function App() {
     api.savePrefs(next).catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (!ready || !prefs.autoCheckUpdates) return;
-    const timer = window.setTimeout(() => {
-      if (updatesEnabled) api.checkUpdate().then((u) => { setUpdate(u); setUpToDate(!u); }).catch(() => undefined); // silencieux : pas de réseau
-    }, 4000);
-    return () => window.clearTimeout(timer);
-    // vérification au lancement seulement
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+  // Après la lecture des réglages, qui donnent l'ancien choix de recherche automatique
+  useEffect(() => (ready ? updater.start() : undefined), [ready]);
 
   // Fichiers ajoutés ou supprimés dans le Finder : relus quand la fenêtre revient au premier plan
   useEffect(() => {
@@ -743,7 +734,7 @@ export default function App() {
         if (snapshot) toggleSidebar();
         break;
       case "check_update":
-        void checkUpdateNow(true);
+        void updater.check("request");
         break;
       case "import":
         void importDialog();
@@ -899,35 +890,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // --- Mises à jour ---
-  /** `announce` : recherche demandée par un menu ou les réglages, le résultat s'affiche ; sinon, seule la barre latérale change. */
-  const checkUpdateNow = async (announce = false) => {
-    if (!updatesEnabled) {
-      if (announce) notify(t("update.disabled"));
-      return;
-    }
-    try {
-      const u = await api.checkUpdate();
-      setUpdate(u);
-      setUpToDate(!u);
-      if (u) {
-        if (announce) setUpdateOpen(true);
-      } else if (announce) notify(t("update.upToDate", { version: info?.version ?? "" }));
-    } catch (e) {
-      notify(t("update.error", { message: errorText(e) }));
-    }
-  };
-
-  const installUpdate = async () => {
-    setUpdateOpen(false);
-    notify(t("update.installing"));
-    try {
-      await api.installUpdate(); // relance l'app en cas de succès
-    } catch (e) {
-      notify(t("update.installError", { message: errorText(e) }));
-    }
-  };
-
   // --- Rendu ---
   if (!ready) return <div className={styles.loading} data-tauri-drag-region />;
 
@@ -948,7 +910,6 @@ export default function App() {
             view={view}
             libraryName={libraryName}
             query={query}
-            version={info?.version ?? null}
             screen={screen}
             tagsCollapsed={prefs.tagsCollapsed}
             formatsCollapsed={prefs.formatsCollapsed}
@@ -978,9 +939,6 @@ export default function App() {
             onRevealLibrary={() => void run(api.reveal())}
             onStats={() => setScreen(screen === "stats" ? null : "stats")}
             onSettings={() => setScreen(screen === "settings" ? null : "settings")}
-            updateVersion={update?.version ?? null}
-            upToDate={upToDate}
-            onCheckUpdate={() => (update ? setUpdateOpen(true) : void checkUpdateNow())}
           />}
           {screen === "settings" ? (
             <main className={styles.main}>
@@ -992,12 +950,10 @@ export default function App() {
                   setLanguage(choice);
                   setLang(choice);
                 }}
-                version={info?.version ?? null}
                 libraryPath={snapshot?.root ?? null}
                 stats={{ icons: icons.length, tags: tags.length }}
                 onChangeLibrary={() => void chooseLibrary()}
                 onRevealLibrary={() => void run(api.reveal())}
-                onCheckUpdate={() => void checkUpdateNow(true)}
                 onClose={() => setScreen(null)}
               />
             </main>
@@ -1292,7 +1248,7 @@ export default function App() {
         />
       )}
       {showAbout && <AboutDialog version={info?.version ?? null} onClose={() => setShowAbout(false)} />}
-      {update && updateOpen && <UpdateDialog update={update} current={info?.version ?? null} onInstall={() => void installUpdate()} onClose={() => setUpdateOpen(false)} />}
+      <UpdateDialog updater={updater} />
       {previewIcon && (
         <PreviewOverlay
           icon={previewIcon}
