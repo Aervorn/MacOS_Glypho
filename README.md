@@ -231,6 +231,10 @@ To check yourself, click that row, use the Glypho menu › **Check for Updates�
 
 ## 📝 Changelog
 
+### 0.4.1
+- Fix: in the online search, clicking **Change key** then **Cancel** erased the macOSicons key. It is now kept until you save another one.
+- New: a **Delete key** link removes the macOSicons key from Glypho, after a confirmation.
+
 ### 0.4.0
 - **Updates**: Glypho now checks each time it opens, then every 24 hours, even after the Mac has been asleep. Your previous choice about automatic checks is kept.
 - **Updates**: the sidebar row shows the progress of the download, and Settings show the date of the last check.

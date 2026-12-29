@@ -231,6 +231,10 @@ Pour chercher toi-même, clique sur cette ligne, passe par le menu Glypho › **
 
 ## 📝 Historique des versions
 
+### 0.4.1
+- Correction : dans la recherche en ligne, cliquer sur **Changer de clé** puis **Annuler** effaçait la clé de macOSicons. Elle est maintenant gardée tant que tu n'en enregistres pas une autre.
+- Nouveau : un lien **Supprimer la clé** retire la clé de macOSicons de Glypho, après une confirmation.
+
 ### 0.4.0
 - **Mises à jour** : Glypho cherche maintenant une nouvelle version à chaque lancement, puis toutes les 24 heures, même après une veille du Mac. Ton ancien choix pour la recherche automatique est gardé.
 - **Mises à jour** : la ligne de la barre latérale montre l'avancement du téléchargement, et les Réglages affichent la date de la dernière recherche.
